@@ -1,0 +1,36 @@
+[tool.poetry]
+name = "views_skdistributional"
+version = "0.1.0"
+description = ""
+authors = [
+    "Daniel Mittermaier <daniel.mittermaier@unibw.de>"
+    ]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.15"
+# INTERIM (pending views-pipeline-core 3.0.0 on PyPI): source from the development
+# branch over git so this development branch tracks the unreleased 3.x. Revert to a
+# version pin (>=3.0.0,<4.0.0) once 3.0.0 is published.
+views_pipeline_core = { git = "https://github.com/views-platform/views-pipeline-core.git", branch = "development" }
+scikit-learn = "^1.6.0"
+pandas = "^1.5.3"
+numpy = "^1.25.2"
+lightgbm = "4.6.0"
+views_forecasts = "^0.5.5"
+xgboost = "^3.0.0"
+pydantic = "^2.14.1"
+scipy = "1.15.1" # error with latest scipy 1.16.0. see https://github.com/statsmodels/statsmodels/issues?q=_lazywhere
+xarray = ">=2024.3.0"
+quantile-forest = ">=1.4.2"
+ngboost = ">=0.5.6"
+# may need to be revisited in terms of compatibility
+rpy2 = ">=3.6.9"
+
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^9.0.3"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
