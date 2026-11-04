@@ -1,4 +1,5 @@
-from views_skdistributional.manager.skdistributional_manager import SkDistributionalManager
+from views_skdistributional.manager.skstep_manager import (
+    SkDistributionalManager,
+)
 
-
-__all__ = ["SkDistributionalManager"]
+__all__ = ['SkDistributionalManager']
