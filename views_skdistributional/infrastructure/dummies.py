@@ -36,7 +36,7 @@ class PriorDummyClassifier(DummyClassifier):
     """
 
     def __init__(self):
-        super().__init__(strategy="prior")
+        super().__init__(strategy='prior')
 
 
 class EmpiricalDummyRegressor(BaseEstimator):
@@ -44,34 +44,38 @@ class EmpiricalDummyRegressor(BaseEstimator):
 
     ``fit`` stores the positive training values; ``predict`` returns, for
     each row, ``sample_size`` values drawn with replacement from that
-    empirical distribution — the "climatology" magnitude forecast. It
-    exposes no hyperparameters (empty parameter dicts are valid).
+    empirical distribution — the "climatology" magnitude forecast.
+
+    Deterministic under the family's seeding contract: the base
+    ``_set_random_state`` sets ``random_state`` from the config-declared
+    ``rng_seed`` wherever the estimator accepts one, so two identically
+    seeded models produce identical draws. Unset (``None``), the
+    bootstrap is unseeded. Exposes no other hyperparameters (empty
+    parameter dicts are valid).
 
     Note: requires at least one positive training value; the hurdle fit
     loop guarantees this before the positive stage is fit.
     """
 
-    def __init__(self):
-        # Explicit no-arg __init__ so `Estimator(**{})` from empty clf/reg
-        # parameter dicts constructs cleanly.
-        pass
+    def __init__(self, random_state=None):
+        self.random_state = random_state
 
     def fit(self, X, y):
         y = np.asarray(y, dtype=float)
         if y.size == 0:
-            raise ValueError("EmpiricalDummyRegressor fit on an empty label set.")
+            raise ValueError('EmpiricalDummyRegressor fit on an empty label set.')
         self.values_ = y
         self.is_fitted_ = True
         return self
 
     def predict(self, X, sample_size=1000):
         """Bootstrap ``sample_size`` draws per row from the fitted values."""
-        check_is_fitted(self, "is_fitted_")
+        check_is_fitted(self, 'is_fitted_')
         n_rows = len(X)
-        rng = np.random.default_rng()
+        rng = np.random.default_rng(self.random_state)
         return rng.choice(self.values_, size=(n_rows, sample_size), replace=True)
 
 
 def dummy_predict(model: EmpiricalDummyRegressor, X, sample_size: int) -> np.ndarray:
-    """PREDICTION_WRAPPERS adapter: (len(X), sample_size) bootstrap draws."""
+    """DISTRIBUTIONAL_PREDICTION_WRAPPERS adapter: (len(X), sample_size) bootstrap draws."""
     return model.predict(X, sample_size=sample_size)

@@ -3,15 +3,15 @@ Wrapper for NGBRegressor from the ngboost package (https://github.com/stanfordml
 with our architecture.
 """
 
-from typing import Literal
 import warnings
+from typing import Literal
 
-from ngboost import NGBRegressor
-from ngboost.distns import Normal, LogNormal, Exponential
-from ngboost.scores import LogScore, CRPScore
 import numpy as np
+from ngboost import NGBRegressor
+from ngboost.distns import Exponential, LogNormal, Normal
+from ngboost.scores import CRPScore, LogScore
+from sklearn.base import BaseEstimator, check_is_fitted, clone
 from sklearn.tree import DecisionTreeRegressor
-from sklearn.base import BaseEstimator, clone, check_is_fitted
 
 
 class NGBRegressorWrapper(BaseEstimator):
@@ -25,12 +25,12 @@ class NGBRegressorWrapper(BaseEstimator):
     def __init__(
         self,
         base_criterion: Literal[
-            "squared_error", "friedman_mse", "absolute_error", "poisson"
-        ] = "friedman_mse",
-        base_splitter: Literal["best", "random"] = "random",
+            'squared_error', 'friedman_mse', 'absolute_error', 'poisson'
+        ] = 'friedman_mse',
+        base_splitter: Literal['best', 'random'] = 'random',
         base_max_depth: int = 3,
-        dist: str = "LogNormal",
-        score: str = "CRPScore",
+        dist: str = 'LogNormal',
+        score: str = 'CRPScore',
         natural_gradient=True,
         n_estimators: int = 500,
         learning_rate: float = 0.01,
@@ -68,8 +68,8 @@ class NGBRegressorWrapper(BaseEstimator):
             max_depth=self.base_max_depth,
             random_state=self.random_state,
         )
-        dists = {"LogNormal": LogNormal, "Normal": Normal, "Exponential": Exponential}
-        scores = {"CRPScore": CRPScore, "LogScore": LogScore}
+        dists = {'LogNormal': LogNormal, 'Normal': Normal, 'Exponential': Exponential}
+        scores = {'CRPScore': CRPScore, 'LogScore': LogScore}
         ngb = NGBRegressor(
             Dist=dists[self.dist],
             Score=scores[self.score],
@@ -89,13 +89,13 @@ class NGBRegressorWrapper(BaseEstimator):
         self.estimator_ = clone(ngb)
         # tends to get runtime warnings from CRPS scorer that are quite annoying
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
+            warnings.simplefilter('ignore', RuntimeWarning)
             self.estimator_.fit(X, y)
         self.is_fitted_ = True
 
     def predict(self, X, sample_size=1000):
         """implements the pred_dist prediction method needed for our problem"""
-        check_is_fitted(self, "is_fitted_")
+        check_is_fitted(self, 'is_fitted_')
         y_hat = self.estimator_.pred_dist(X)
         y_hat = np.array([y_hat.rvs() for i in range(sample_size)]).T.round(0)
         return y_hat

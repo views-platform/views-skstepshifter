@@ -28,19 +28,19 @@ Usage example:
 
 """
 
+import logging
 import warnings
 from collections.abc import Callable
-import logging
 
-import pandas as pd
 import numpy as np
+import pandas as pd
+import rpy2.robjects as ro
+from rpy2.rinterface_lib.callbacks import logger as rpy2_logger
+from rpy2.robjects import numpy2ri, packages, pandas2ri
+from rpy2.robjects.conversion import localconverter
+from rpy2.robjects.vectors import StrVector
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted, validate_data
-from rpy2.rinterface_lib.callbacks import logger as rpy2_logger
-import rpy2.robjects as ro
-from rpy2.robjects import pandas2ri, numpy2ri, packages
-from rpy2.robjects.vectors import StrVector
-from rpy2.robjects.conversion import localconverter
 
 # suppress R warnings
 rpy2_logger.setLevel(logging.ERROR)
@@ -53,23 +53,23 @@ _CONVERTER = ro.default_converter + numpy2ri.converter + pandas2ri.converter
 
 # try-except to run the install only if the import fails
 try:
-    base_r_package = packages.importr("base")
-    drf_r_package = packages.importr("drf")
-except:
+    base_r_package = packages.importr('base')
+    drf_r_package = packages.importr('drf')
+except Exception:  # noqa: BLE001 — deliberate: any import failure routes into the CRAN installer below
     # had to add the package installation here based on the rpy2 documentation
     # this should hopefully only install if not already installed - base r installs a whole boatload of stuff
-    utils = packages.importr("utils")
+    utils = packages.importr('utils')
     # select a mirror for R packages
     utils.chooseCRANmirror(ind=1)
-    packnames = ("base", "drf")
+    packnames = ('base', 'drf')
 
     # Selectively install what needs to be installed.
     names_to_install = [x for x in packnames if not packages.isinstalled(x)]
     if len(names_to_install) > 0:
         utils.install_packages(StrVector(names_to_install))
 
-    base_r_package = packages.importr("base")
-    drf_r_package = packages.importr("drf")
+    base_r_package = packages.importr('base')
+    drf_r_package = packages.importr('drf')
 
 
 def w_cov(x, y, w):
@@ -93,7 +93,7 @@ def w_quantile(values, quantiles, sample_weight=None, values_sorted=False):
     if sample_weight is None:
         sample_weight = np.ones(len(values))
     sample_weight = np.array(sample_weight)
-    assert np.all(quantiles >= 0) and np.all(quantiles <= 1), "quantiles should be in [0, 1]"
+    assert np.all(quantiles >= 0) and np.all(quantiles <= 1), 'quantiles should be in [0, 1]'
 
     if not values_sorted:
         sorter = np.argsort(values)
@@ -116,13 +116,13 @@ class DistributionalRandomForestRegressor(BaseEstimator):
 
     # not using the RegressorMixin since the Multioutput functionality and the different output
     # types of calling predict make it hard to define a universal score function
-    _estimator_type = "regressor"
+    _estimator_type = 'regressor'
 
     # added all parameters from R package here individually, so we can hyperparameter tune in sklearn
     def __init__(
         self,
         num_trees=500,
-        splitting_rule="FourierMMD",
+        splitting_rule='FourierMMD',
         num_features=10,
         bandwidth=None,
         response_scaling=False,
@@ -165,7 +165,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         )
 
     def _more_tags(self):
-        return {"multioutput": True, "requires_y": True}
+        return {'multioutput': True, 'requires_y': True}
 
     def fit(self, X, y):
         # checks
@@ -180,7 +180,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
 
         # use the get_params() functionality so we can easily pass them on (replace "random_state" with "seed" for R)
         params_r = {
-            "seed" if key == "random_state" else key: value
+            'seed' if key == 'random_state' else key: value
             for key, value in super().get_params().items()
             if value is not None
         }
@@ -204,13 +204,13 @@ class DistributionalRandomForestRegressor(BaseEstimator):
                 ret = drf_r_package.variableImportance(self.r_fit_object)
             else:
                 ret = self.r_fit_object.variable_importance
-        ro.r("sink()")
+        ro.r('sink()')
         return ret
 
     def predict(
         self,
         X,
-        functional: str | list[str] = "weights",
+        functional: str | list[str] = 'weights',
         transformation: Callable | None = None,
         **predict_kwargs,
     ):
@@ -313,14 +313,14 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             conditional quantiles of predictions
             Returns array with shape (X_test.shape[0], y_train.shape[1], len(quantiles))
             """
-            if "quantiles" in kwargs.keys():
-                quantile_list = kwargs["quantiles"]
+            if 'quantiles' in kwargs:
+                quantile_list = kwargs['quantiles']
                 assert type(quantile_list) is not str
             else:
                 warnings.warn(
-                    "Quantiles not specified, using default quantiles [0.1, 0.5, 0.9]. "
+                    'Quantiles not specified, using default quantiles [0.1, 0.5, 0.9]. '
                     + 'To change this, specify quantiles via argument "quantiles" as array-like '
-                    + "in your call of drf.predict().",
+                    + 'in your call of drf.predict().',
                     Warning,
                 )
                 quantile_list = [0.1, 0.5, 0.9]
@@ -340,18 +340,18 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             conditional quantiles of predictions
             Returns array with shape (X_test.shape[0], y_train.shape[1], n_samples)
             """
-            if "n_samples" in kwargs.keys():
-                n = kwargs["n_samples"]
+            if 'n_samples' in kwargs:
+                n = kwargs['n_samples']
                 if type(n) is not int:
                     try:
                         n = int(n)
                     except ValueError:
                         raise ValueError(
-                            "n_samples needs to be of type int or coercible into type int"
+                            'n_samples needs to be of type int or coercible into type int'
                         )
             else:
                 warnings.warn(
-                    "No sample size specified, using default sample size n=100. To change this, specify "
+                    'No sample size specified, using default sample size n=100. To change this, specify '
                     + 'sample size via argument "n_samples" in your call of drf.predict().',
                     UserWarning,
                 )
@@ -369,7 +369,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
 
         # checks
         X = validate_data(self, X, reset=False)
-        check_is_fitted(self, "is_fitted_")
+        check_is_fitted(self, 'is_fitted_')
         X = pd.DataFrame(X)
         with localconverter(_CONVERTER):
             X_r = ro.conversion.py2rpy(X)
@@ -386,13 +386,13 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             y_train = y_train.values
 
         available_functionals = {
-            "weights": get_weights,
-            "mean": get_mean,
-            "sd": get_sd,
-            "cov": get_cov,
-            "cor": get_cor,
-            "quantile": get_quantile,
-            "sample": get_sample,
+            'weights': get_weights,
+            'mean': get_mean,
+            'sd': get_sd,
+            'cov': get_cov,
+            'cor': get_cor,
+            'quantile': get_quantile,
+            'sample': get_sample,
         }
 
         if type(functional) is str:
