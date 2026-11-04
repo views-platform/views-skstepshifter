@@ -1,0 +1,95 @@
+"""Distributional wrapper contracts: the (len(X), sample_size) draw
+shape every model-level consumer checks at its estimator boundary.
+
+QRF and NGBoost run in the default suite with tiny estimators (seconds
+on the synthetic panel). DRF is skip-by-default: importing the DRF
+module runs a CRAN install attempt when R's ``drf`` package is
+missing — a network side effect a test suite must never reach.
+"""
+
+import numpy as np
+import pytest
+
+PANEL_MONTHS = 40
+PANEL_UNITS = 3
+
+
+def panel_xy(seed=5, positive=True):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(PANEL_MONTHS * PANEL_UNITS, 2))
+    if positive:
+        y = rng.integers(1, 8, len(X)).astype(float)
+    else:
+        y = rng.integers(0, 8, len(X)).astype(float)
+    return X, y
+
+
+def test_qrf_predict_returns_draw_matrix():
+    """GREEN: the quantile-forest wrapper returns (len(X), sample_size)
+    draws from the fitted distribution."""
+    from quantile_forest import RandomForestQuantileRegressor
+    from views_skdistributional.distributional.wrappers import qrf_predict
+
+    X, y = panel_xy()
+    qrf = RandomForestQuantileRegressor(n_estimators=5, random_state=42)
+    qrf.fit(X, y)
+    draws = qrf_predict(qrf, X, sample_size=10)
+    assert draws.shape == (len(X), 10)
+    assert np.issubdtype(draws.dtype, np.number)
+
+
+def test_ngb_predict_floors_draws_below_one():
+    """GREEN: the NGBoost wrapper draws from the predictive
+    distribution and floors values below 1 to 1 — the hurdle
+    combination's positive-stage support contract (draws must land in
+    the positive integers the hurdle expects)."""
+    from views_skdistributional.distributional.ngboost import NGBRegressorWrapper
+    from views_skdistributional.distributional.wrappers import ngb_predict
+
+    X, y = panel_xy()
+    ngb = NGBRegressorWrapper(n_estimators=5, verbose=False, random_state=42)
+    ngb.fit(X, y)
+    draws = ngb_predict(ngb, X, sample_size=10)
+    assert draws.shape == (len(X), 10)
+    assert draws.min() >= 1
+
+
+@pytest.mark.drf
+def test_drf_predict_returns_draw_matrix():
+    """GREEN (opt-in, `-m drf`): the DRF wrapper returns
+    (len(X), sample_size) samples from the fitted forest weights.
+
+    Opt-in because the in-process R substrate can hard-crash the
+    interpreter (an R floating-point exception inside drf's fit takes
+    down the whole pytest process) — the default suite must never run
+    it."""
+    pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
+
+    from views_skdistributional.distributional.drf import DistributionalRandomForestRegressor
+    from views_skdistributional.distributional.wrappers import drf_predict
+
+    X, y = panel_xy()
+    drf = DistributionalRandomForestRegressor(num_trees=10, random_state=42)
+    drf.fit(X, y)
+    draws = drf_predict(drf, X, sample_size=5)
+    assert draws.shape == (len(X), 5)
+
+
+def test_model_rejects_wrong_shape_regressor_output(panel, partitions):
+    """RED: the model's own boundary check — a wrapper/estimator
+    returning the wrong draw shape fails loudly rather than producing
+    a silently misaligned frame."""
+    from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
+
+    from .conftest import make_config
+
+    model = SkDistributionalStepshifterModel(make_config('dist_single'), partitions)
+    model.fit(panel)
+
+    class WrongShapeRegressor:
+        def predict(self, X, sample_size=5):
+            return np.zeros((len(X), 3))
+
+    model._models_by_target['y'][1] = WrongShapeRegressor()
+    with pytest.raises(ValueError, match='draws with shape'):
+        model.predict('forecasting')
