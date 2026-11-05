@@ -83,7 +83,7 @@ SK-Stepshifter is configured through the standard views-models config scripts. T
 
 | Key | Meaning | Type / values |
 |---|---|---|
-| `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the eight single-stage algorithms listed below |
+| `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the algorithm keys listed below |
 | `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
 | `prediction_format` | output type | string; Package only supports `"prediction_frame"` |
 | `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
