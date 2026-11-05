@@ -20,14 +20,13 @@ lightgbm = "4.6.0"
 views_forecasts = "^0.5.5"
 xgboost = "^3.0.0"
 pydantic = "^2.14.1"
-# Exact pin: the conformance suite is floor-governed and the floor moved with 2.0.0.
-views-frames = "2.0.0"
 scipy = "1.15.1" # error with latest scipy 1.16.0. see https://github.com/statsmodels/statsmodels/issues?q=_lazywhere
 xarray = ">=2024.3.0"
 quantile-forest = ">=1.4.2"
 ngboost = ">=0.5.6"
 # may need to be revisited in terms of compatibility
 rpy2 = ">=3.6.9"
+views_datafactory = "1.17.0"
 
 
 [tool.poetry.group.dev.dependencies]
