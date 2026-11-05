@@ -11,9 +11,9 @@ renames.
 """
 
 import numpy as np
-from views_skdistributional.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
-from views_skdistributional.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 
 from .conftest import TARGET, make_config
 

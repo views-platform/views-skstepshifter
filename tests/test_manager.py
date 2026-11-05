@@ -16,12 +16,12 @@ import numpy as np
 import pytest
 from views_frames import PredictionFrame
 from views_pipeline_core.data.model_path import ModelPathManager
-from views_skdistributional.infrastructure.validation import ConfigContractError
-from views_skdistributional.manager.skstep_manager import SkDistributionalManager
-from views_skdistributional.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
-from views_skdistributional.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.infrastructure.validation import ConfigContractError
+from views_skstepshifter.manager.skstep_manager import SkDistributionalManager
+from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 from .conftest import TARGET, TRAIN, make_config
 

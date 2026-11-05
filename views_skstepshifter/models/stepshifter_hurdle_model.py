@@ -8,7 +8,7 @@ import pandas as pd
 import xarray as xr
 from tqdm import tqdm
 
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
 
                 return LGBMClassifier
             case 'DummyClassifier':
-                from views_skdistributional.infrastructure.dummies import (
+                from views_skstepshifter.infrastructure.dummies import (
                     PriorDummyClassifier,
                 )
 

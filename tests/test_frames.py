@@ -13,7 +13,7 @@ import pytest
 import xarray as xr
 from views_frames import FeatureFrame, FrameMetadata, SpatialLevel, SpatioTemporalIndex
 from views_frames.conformance import assert_frame_contract
-from views_skdistributional.infrastructure.frames import (
+from views_skstepshifter.infrastructure.frames import (
     prediction_frame_from_xarray,
     xarray_from_feature_frame,
 )

@@ -23,10 +23,10 @@ import pickle
 import numpy as np
 import pytest
 from sklearn.exceptions import NotFittedError
-from views_skdistributional.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
-from views_skdistributional.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 from .conftest import STEPS, TARGET, TRAIN, make_config, make_panel
 

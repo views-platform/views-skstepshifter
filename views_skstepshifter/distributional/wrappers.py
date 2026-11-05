@@ -4,16 +4,16 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from views_skdistributional.infrastructure.dummies import dummy_predict
+from views_skstepshifter.infrastructure.dummies import dummy_predict
 
 if TYPE_CHECKING:
     # Type-only imports for the DISTRIBUTIONAL_PREDICTION_WRAPPERS annotations.
     from quantile_forest import RandomForestQuantileRegressor
 
-    from views_skdistributional.distributional.drf import (
+    from views_skstepshifter.distributional.drf import (
         DistributionalRandomForestRegressor,
     )
-    from views_skdistributional.distributional.ngboost import NGBRegressorWrapper
+    from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
 
 
 def qrf_predict(qrf: RandomForestQuantileRegressor, X, sample_size: int) -> np.ndarray:

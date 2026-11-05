@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "views_skdistributional"
+name = "views_skstepshifter"
 version = "0.1.0"
 description = ""
 authors = [

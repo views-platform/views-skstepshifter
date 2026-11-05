@@ -8,7 +8,7 @@ pydantic ValidationError.
 """
 
 import pytest
-from views_skdistributional.infrastructure.validation import (
+from views_skstepshifter.infrastructure.validation import (
     ConfigContractError,
     PointHurdleConfig,
     validate_config,
@@ -154,5 +154,5 @@ def test_errors_are_config_contract_errors_not_raw_validation_errors():
     pydantic's ValidationError."""
     with pytest.raises(ConfigContractError) as error:
         validate_config({**VALID['point_single'], 'parameters': [1, 2]})
-    assert str(error.value).startswith('views-skdistributional config contract violated:')
+    assert str(error.value).startswith('views-skstepshifter config contract violated:')
     assert 'parameters' in str(error.value)

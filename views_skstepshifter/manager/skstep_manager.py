@@ -6,15 +6,15 @@ from views_frames import FrameMetadata, PredictionFrame
 from views_pipeline_core.files.utils import generate_model_file_name, read_dataframe
 from views_pipeline_core.managers.model import ForecastingModelManager, ModelPathManager
 
-from views_skdistributional.infrastructure.frames import prediction_frame_from_xarray
-from views_skdistributional.infrastructure.validation import (
+from views_skstepshifter.infrastructure.frames import prediction_frame_from_xarray
+from views_skstepshifter.infrastructure.validation import (
     DISTRIBUTIONAL_REGRESSORS,
     validate_config,
 )
-from views_skdistributional.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
-from views_skdistributional.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ class SkDistributionalManager(ForecastingModelManager):
         super().__init__(model_path, wandb_notifications, use_prediction_store)
         if self.configs.get('prediction_format') != 'prediction_frame':
             raise ValueError(
-                'views-skdistributional models emit prediction_frames only — set '
+                'views-skstepshifter models emit prediction_frames only — set '
                 'prediction_format="prediction_frame" (and skip_predictions_delivery) '
                 'in config_meta.py; the DataFrame output convention was dropped.'
             )

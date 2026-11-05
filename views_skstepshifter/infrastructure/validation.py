@@ -1,4 +1,4 @@
-"""Config contract for views-skdistributional models, as pydantic schemas.
+"""Config contract for views-skstepshifter models, as pydantic schemas.
 
 The four variants each declare a schema here:
 
@@ -74,7 +74,7 @@ CLASSIFIERS = frozenset(get_args(ClassifierName))
 
 
 class ConfigContractError(ValueError):
-    """A merged model config violates the views-skdistributional contract."""
+    """A merged model config violates the views-skstepshifter contract."""
 
 
 def _reject_bool(value: Any, name: str) -> Any:
@@ -187,7 +187,7 @@ class DistributionalHurdleConfig(DistributionalRegressorConfig):
 
 _DISTRIBUTIONAL_HURDLE_ALGORITHM = 'SkDistributionalHurdleModel'
 _POINT_HURDLE_ALGORITHM = 'SkStepshifterHurdleModel'
-_VIOLATION = 'views-skdistributional config contract violated:'
+_VIOLATION = 'views-skstepshifter config contract violated:'
 
 
 def _fail(message: str) -> None:
@@ -196,7 +196,7 @@ def _fail(message: str) -> None:
 
 
 def validate_config(config: Mapping[str, Any]) -> None:
-    """Validate the views-skdistributional portion of a merged model config.
+    """Validate the views-skstepshifter portion of a merged model config.
 
     Selects the schema on ``algorithm`` (the value the manager routes
     on), extracts that schema's keys from ``config``, and validates the

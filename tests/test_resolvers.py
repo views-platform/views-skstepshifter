@@ -6,15 +6,15 @@ catalog-sync test pins wrapper dispatch to the validation contract.
 """
 
 import pytest
-from views_skdistributional.distributional.wrappers import DISTRIBUTIONAL_PREDICTION_WRAPPERS
-from views_skdistributional.infrastructure.validation import (
+from views_skstepshifter.distributional.wrappers import DISTRIBUTIONAL_PREDICTION_WRAPPERS
+from views_skstepshifter.infrastructure.validation import (
     CLASSIFIERS,
     DISTRIBUTIONAL_REGRESSORS,
     POINT_REGRESSORS,
 )
-from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
-from views_skdistributional.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 from .conftest import make_config
 
@@ -54,7 +54,7 @@ def test_drf_catalog_resolves():
     """GREEN (opt-in): the R-backed catalog branch resolves when its
     substrate is explicitly enabled."""
     pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
-    from views_skdistributional.distributional.drf import DistributionalRandomForestRegressor
+    from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
 
     assert (
         dist_model()._resolve_reg_model('DistributionalRandomForestRegressor')

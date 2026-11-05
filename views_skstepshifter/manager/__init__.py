@@ -1,4 +1,4 @@
-from views_skdistributional.manager.skstep_manager import (
+from views_skstepshifter.manager.skstep_manager import (
     SkDistributionalManager,
 )
 

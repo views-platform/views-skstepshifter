@@ -31,7 +31,7 @@
 ---
 
 ## 🧠 Overview  
-**SKDistributional** is a machine learning model designed for natively **distributional forecasting** using SK-like Models. 
+**views-skstepshifter** is a machine learning model designed for natively **distributional forecasting** using SK-like Models. 
 It solves **[regression and classification]** tasks for time-series forcasting using a step-wise approach. 
 
 **Key Capabilities**:

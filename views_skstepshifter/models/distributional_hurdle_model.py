@@ -4,13 +4,13 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from views_skdistributional.distributional.wrappers import (
+from views_skstepshifter.distributional.wrappers import (
     DISTRIBUTIONAL_PREDICTION_WRAPPERS,
 )
-from views_skdistributional.models.distributional_model import (
+from views_skstepshifter.models.distributional_model import (
     SkDistributionalStepshifterModel,
 )
-from views_skdistributional.models.stepshifter_hurdle_model import (
+from views_skstepshifter.models.stepshifter_hurdle_model import (
     SkStepshifterHurdleModel,
 )
 

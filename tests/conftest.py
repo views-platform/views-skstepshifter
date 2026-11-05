@@ -1,4 +1,4 @@
-"""Shared fixtures for the views-skdistributional test suite.
+"""Shared fixtures for the views-skstepshifter test suite.
 
 Tier taxonomy per views-pipeline-core ADR-005 (GREEN = intended
 functionality, BEIGE = boundary conditions, RED = adversarial): each
@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from views_pipeline_core.managers.model import ModelPathManager
-from views_skdistributional.manager.skstep_manager import SkDistributionalManager
+from views_skstepshifter.manager.skstep_manager import SkDistributionalManager
 
 TRAIN = [1, 20]
 TEST = [21, 40]

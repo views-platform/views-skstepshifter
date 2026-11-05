@@ -6,10 +6,10 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from views_skdistributional.distributional.wrappers import (
+from views_skstepshifter.distributional.wrappers import (
     DISTRIBUTIONAL_PREDICTION_WRAPPERS,
 )
-from views_skdistributional.models.stepshifter_model import SkStepshifterModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
         match func_name:
             case 'NGBoostRegressor':
-                from views_skdistributional.distributional.ngboost import (
+                from views_skstepshifter.distributional.ngboost import (
                     NGBRegressorWrapper,
                 )
 
@@ -49,13 +49,13 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
                 return RandomForestQuantileRegressor
             case 'DistributionalRandomForestRegressor':
-                from views_skdistributional.distributional.drf import (
+                from views_skstepshifter.distributional.drf import (
                     DistributionalRandomForestRegressor,
                 )
 
                 return DistributionalRandomForestRegressor
             case 'DummyDistributionalRegressor':
-                from views_skdistributional.infrastructure.dummies import (
+                from views_skstepshifter.infrastructure.dummies import (
                     EmpiricalDummyRegressor,
                 )
 

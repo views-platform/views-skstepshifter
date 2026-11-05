@@ -8,7 +8,7 @@ probability, bootstrap shape) plus loud failure modes.
 import numpy as np
 import pytest
 from sklearn.exceptions import NotFittedError
-from views_skdistributional.infrastructure.dummies import (
+from views_skstepshifter.infrastructure.dummies import (
     EmpiricalDummyRegressor,
     PriorDummyClassifier,
     dummy_predict,

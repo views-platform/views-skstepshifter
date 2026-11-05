@@ -28,7 +28,7 @@ def test_qrf_predict_returns_draw_matrix():
     """GREEN: the quantile-forest wrapper returns (len(X), sample_size)
     draws from the fitted distribution."""
     from quantile_forest import RandomForestQuantileRegressor
-    from views_skdistributional.distributional.wrappers import qrf_predict
+    from views_skstepshifter.distributional.wrappers import qrf_predict
 
     X, y = panel_xy()
     qrf = RandomForestQuantileRegressor(n_estimators=5, random_state=42)
@@ -43,8 +43,8 @@ def test_ngb_predict_floors_draws_below_one():
     distribution and floors values below 1 to 1 — the hurdle
     combination's positive-stage support contract (draws must land in
     the positive integers the hurdle expects)."""
-    from views_skdistributional.distributional.ngboost import NGBRegressorWrapper
-    from views_skdistributional.distributional.wrappers import ngb_predict
+    from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
+    from views_skstepshifter.distributional.wrappers import ngb_predict
 
     X, y = panel_xy()
     ngb = NGBRegressorWrapper(n_estimators=5, verbose=False, random_state=42)
@@ -65,8 +65,8 @@ def test_drf_predict_returns_draw_matrix():
     it."""
     pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
 
-    from views_skdistributional.distributional.drf import DistributionalRandomForestRegressor
-    from views_skdistributional.distributional.wrappers import drf_predict
+    from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
+    from views_skstepshifter.distributional.wrappers import drf_predict
 
     X, y = panel_xy()
     drf = DistributionalRandomForestRegressor(num_trees=10, random_state=42)
@@ -79,7 +79,7 @@ def test_model_rejects_wrong_shape_regressor_output(panel, partitions):
     """RED: the model's own boundary check — a wrapper/estimator
     returning the wrong draw shape fails loudly rather than producing
     a silently misaligned frame."""
-    from views_skdistributional.models.distributional_model import SkDistributionalStepshifterModel
+    from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
 
     from .conftest import make_config
 
