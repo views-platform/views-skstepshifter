@@ -1,67 +1,238 @@
-![GitHub License](https://img.shields.io/github/license/views-platform/views-stepshifter)
-![GitHub branch check runs](https://img.shields.io/github/check-runs/views-platform/views-stepshifter/main)
-![GitHub Issues or Pull Requests](https://img.shields.io/github/issues/views-platform/views-stepshifter)
-![GitHub Release](https://img.shields.io/github/v/release/views-platform/views-stepshifter)
-
+![GitHub License](https://img.shields.io/github/license/views-platform/views-skstepshifter)
+![GitHub branch check runs](https://img.shields.io/github/check-runs/views-platform/views-skstepshifter/main)
+![GitHub Issues or Pull Requests](https://img.shields.io/github/issues/views-platform/views-skstepshifter)
+![GitHub Release](https://img.shields.io/github/v/release/views-platform/views-skstepshifter)
 
 <div style="width: 100%; max-width: 1500px; height: 400px; overflow: hidden; position: relative;">
   <img src="https://github.com/user-attachments/assets/1ec9e217-508d-4b10-a41a-08dface269c7" alt="VIEWS Twitter Header" style="position: absolute; top: -50px; width: 100%; height: auto;">
 </div>
 
 
-# **SK-Distributional**: Stepwise Forecasting with Uncertainty
+# **SK-Stepshifter**: Sk-Style Stepwise Forecasting — Point and Distributional, with or without a Hurdle 🔮
 
 > **Part of the [VIEWS Platform](https://github.com/views-platform) ecosystem for large-scale conflict forecasting.**
 
 ---
 
-## 📚 Table of Contents  
+## 📚 Table of Contents
 
-1. [Overview](#overview)  
-2. [Role in the VIEWS Pipeline](#role-in-the-views-pipeline)  
-3. [Features](#features)  
-4. [Installation](#installation)  
-5. [Usage](#usage)  
-6. [Architecture](#architecture)  
-7. [Project Structure](#project-structure)  
-8. [Contributing](#contributing)  
-9. [License](#license)  
-10. [Acknowledgements](#acknowledgements)  
-
----
-
-## 🧠 Overview  
-**views-skstepshifter** is a machine learning model designed for natively **distributional forecasting** using SK-like Models. 
-It solves **[regression and classification]** tasks for time-series forcasting using a step-wise approach. 
-
-**Key Capabilities**:
-- **Probabilistic Outputs**: Nat.       
-- **Learning Approach**:    
-1. ```LinearRegressionModel```, 
-2. ```RandomForest```, 
-3. ```LightGBMModel```, 
-4. ```XGBModel```,
-5. ```HurdleModel```.  
-- **Integration-Ready**: Built to seamlessly integrate into the larger **VIEWS Pipeline**. 
-
+1. [Overview](#overview)
+2. [Role in the VIEWS Pipeline](#role-in-the-views-pipeline)
+3. [Features](#features)
+4. [Installation](#installation)
+5. [Usage](#usage)
+6. [Architecture](#architecture)
+7. [Project Structure](#project-structure)
+8. [Contributing](#contributing)
+9. [License](#license)
+10. [Acknowledgements](#acknowledgements)
 
 ---
 
-## 🌍 Role in the VIEWS Pipeline  
+## 🧠 Overview
 
-**Stepshifter** serves as part of the **Violence & Impacts Early Warning System (VIEWS)** pipeline. It complements the following repositories:  
+SK-Stepshifter provides modelling for **stepwise forecasting** of regression problems, designed for algorithms with scikit-learn-style APIs. In a stepwise setup, you do not train one model for the whole forecast horizon — you train a separate model for each step ahead. The model for step `s` learns to predict a month from the situation as it was `s` months earlier.
 
-- **[views-pipeline-core](https://github.com/views-platform/views-pipeline-core):** For data ingestion and preprocessing.  
-- **[views-models](https://github.com/views-platform/views-models):** Handles training, testing, and deployment.  
-- **[views-evaluation](https://github.com/views-platform/views-evaluation):** Evaluates and calibrates model outputs.  
-- **[docs](https://github.com/views-platform/docs):** Organization/pipeline level documentation.
-
-
-### Integration Workflow  
-
-**Stepshifter** fits into the pipeline as follows:  
-1. **Data Input:** Processes preprocessed data from [**views-pipeline-core**](https://github.com/views-platform/views-pipeline-core).  
-2. **Model Execution:** This modeling approach involves shifting all independent variables in time, in order to train models that can predict future values of the dependent variable. 
-3. **Post-Processing:** Outputs are sent to [**views-evaluation**](https://github.com/views-platform/views-evaluation) for further analysis.
+Forecasts come in two kinds. **Point predictions** return a single expected value per location and month. **Distributional predictions** return a sample drawn from a predictive distribution, estimated using natively distributional models, representing a forecast with built in uncertainty.
 
 ---
+
+## 🌍 Role in the VIEWS Pipeline
+
+SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles. It depends on [views-pipeline-core](https://github.com/views-platform/views-pipeline-core) for the pipeline plumbing — data fetching and caching, partitions, and the manager machinery it builds on. Models are specified as ordinary model directories in [views-models](https://github.com/views-platform/views-models) and run through its CLI. SK-Stepshifter models emit their forecasts as [views-frames](https://github.com/views-platform) PredictionFrames.
+
+---
+
+## ✨ Features
+
+SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
+
+- **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target exceeds a threshold, and a regressor estimates the level given that it does. This suits the zero-inflated count targets in conflict forecasting.
+- **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only utilized natively distributional models which estimate row-wise distributions tailed to each individual prediction.
+
+The estimators behind them are interchangeable, subject to package catalogs:
+
+- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`
+- **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package)
+- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`
+
+The packaga also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
+
+---
+
+## ⚙️ Installation
+
+- **Python 3.11 only**, matching the rest of the platform.
+- The package must be installed in the environment that runs views-models — models import it at run time.
+
+```bash
+pip install "views-skstepshifter @ git+https://github.com/views-platform/views-skstepshifter.git"
+```
+
+The distributional random forest backend additionally needs R with the `drf` package; everything else works without it.
+
+---
+
+## 🚀 Usage
+
+SK-Stepshifter is configured through the standard views-models config scripts. This section lists the keys this package owns or constrains, followed by complete example configs for a point model and a distributional hurdle model.
+
+### Package-specific Config Keys
+
+**In `config_meta.py`:**
+
+| Key | Meaning | Type / values |
+|---|---|---|
+| `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the eight single-stage algorithms listed below |
+| `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
+| `prediction_format` | output type | string; Package only supports `"prediction_frame"` |
+| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
+
+Which `algorithm` values route where:
+
+| `algorithm` | Variant | Also requires |
+|---|---|---|
+| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, (`DummyRegressor`) | point, single-stage | — |
+| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
+| `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg`, `hurdle_threshold` |
+| `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_threshold`, `hurdle_strategy`, `pred_samples` |
+
+**In `config_hyperparameters.py`:**
+
+| Key | Meaning | Type / values |
+|---|---|---|
+| `rng_seed` | Shared random seed across all random components. | integer ≥ 0 |
+| `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
+| `hurdle_threshold` | The hurdle threshold the classifier and regression data splits on (e.g. 0 — any violence). | integer ≥ 0; hurdle variants only |
+| `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"probabilistic"` (each non-zero regression draw is replaced with zero with probability `1-p`) or `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes); distributional hurdle only |
+| `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
+| `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, Package only supports `True` due to `prediction_format = "prediction_frame"` |
+
+Configs are validated before anything runs — unknown estimator names, mismatched hurdle stages (e.g. a distributional regressor in a point hurdle), missing seeds, or wrong `parameters` shapes fail immediately with a message naming the valid options.
+
+### Example: point model
+
+```python
+# config_meta.py
+meta_config = {
+    "name": "my_point_model",
+    "algorithm": "XGBRegressor",              # any point catalog name
+    "regression_targets": ["lr_ged_sb"],
+    "queryset": "...",
+    "level": "cm",
+    "creator": "...",
+    "prediction_format": "prediction_frame",
+    "rolling_origin_stride": 1,
+}
+
+# config_hyperparameters.py
+hyperparameters = {
+    "steps": [*range(1, 37)],
+    "time_steps": 36,
+    "rng_seed": 9999,
+    "parameters": {"n_estimators": 100, "max_depth": 4},
+    "skip_predictions_delivery": False,
+}
+```
+
+### Example: distributional hurdle model
+
+```python
+# config_meta.py
+meta_config = {
+    "name": "my_dist_hurdle_model",
+    "algorithm": "SkDistributionalHurdleModel",
+    "model_clf": "RandomForestClassifier",
+    "model_reg": "NGBoostRegressor",
+    "regression_targets": ["lr_ged_sb"],
+    "queryset": "...",
+    "level": "cm",
+    "creator": "...",
+    "prediction_format": "prediction_frame",
+    "rolling_origin_stride": 1,
+}
+
+# config_hyperparameters.py
+hyperparameters = {
+    "steps": [*range(1, 37)],
+    "time_steps": 36,
+    "rng_seed": 9999,
+    "parameters": {
+        "clf": {"n_estimators": 100},
+        "reg": {"n_estimators": 200, "learning_rate": 0.01},
+    },
+    "hurdle_threshold": 0,
+    "hurdle_strategy": "probabilistic",
+    "pred_samples": 1000,
+    "skip_predictions_delivery": False,
+}
+```
+
+### Running
+
+From the model directory, with the usual views-models CLI, e.g.:
+
+```bash
+python main.py -t -e -sa    # train + evaluate on the calibration partition
+python main.py -f -sa       # forecast
+```
+
+The full list of CLI arguments — run types, sweeps, saved-data flags, and the rest — is documented in the [views-models README](https://github.com/views-platform/views-models#running-a-single-model).
+
+The package's own test suite runs with `pytest tests/` (the R-based backend tests are opt-in via `pytest -m drf`).
+
+---
+
+## 🏗 Architecture
+
+**Manager.** `SkDistributionalManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, and converting model outputs into PredictionFrames.
+
+**Models.** A base class controls the basic workflow and signatures for all variants — algorithm selection, data processing, and the fit/predict logic. The other variants extend it:
+
+- `SkStepshifterModel` — the base: panel preparation, horizon-aligned training data, one estimator per step and target.
+- `SkDistributionalStepshifterModel` — adds the distributional regressors and the draw-valued output logic.
+- `SkStepshifterHurdleModel` — adds the classifier and the combined two-stage fit/predict.
+- `SkDistributionalHurdleModel` — adds the sample-based hurdle combination, drawing on both of the above.
+
+**Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, pred_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
+
+**Infrastructure.** Contains config validation plus utility functions such as the PredictionFrame conversion.
+
+---
+
+## 🗂 Project Structure
+
+```plaintext
+views-skstepshifter/
+├── README.md               # this file
+├── LICENSE                 # MIT
+├── pyproject.toml          # Poetry project file
+├── tests/                  # contract suite
+└── views_skstepshifter/
+    ├── distributional/     # sample-producing backends (NGBoost, quantile forest, DRF)
+    ├── infrastructure/     # config validation, output conversion, baseline dummies
+    ├── manager/            # the platform-facing manager
+    └── models/             # the base class and the extending variants
+```
+
+---
+
+## 🤝 Contributing
+
+We welcome contributions to this project! Please follow the guidelines in the [VIEWS Documentation](https://github.com/views-platform/docs).
+
+---
+
+## 📜 License
+
+This project is licensed under the MIT License — see the [LICENSE](/LICENSE) file.
+
+---
+
+## 💬 Acknowledgements
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/views-platform/docs/main/images/views_funders.png" alt="Views Funders" width="80%">
+</p>
+
+Special thanks to the **VIEWS MD&D Team** for their collaboration and support.
