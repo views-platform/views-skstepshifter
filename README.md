@@ -50,11 +50,13 @@ SK-Stepshifter models are structured around two independent choices — **with o
 - **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target exceeds a threshold, and a regressor estimates the level given that it does. This suits the zero-inflated count targets in conflict forecasting.
 - **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only utilized natively distributional models which estimate row-wise distributions tailed to each individual prediction.
 
-The estimators behind them are interchangeable, subject to package catalogs:
+The estimators behind them are interchangeable, with the following estimators currently supported:
 
 - **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`
 - **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output)
 - **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`
+
+For more information on each estimator, see the [estimator overview](docs/estimators.md).
 
 The packaga also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
 
@@ -206,6 +208,7 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 views-skstepshifter/
 ├── README.md               # this file
 ├── LICENSE                 # MIT
+├── docs/estimators.md      # per-estimator reference
 ├── pyproject.toml          # project metadata (PEP 621), built with uv_build
 ├── tests/                  # contract suite
 └── src/views_skstepshifter/
