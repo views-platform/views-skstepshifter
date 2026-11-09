@@ -198,6 +198,8 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 
 **Infrastructure.** Contains config validation plus utility functions such as the PredictionFrame conversion.
 
+The conventions the package commits to (integer outputs, hurdle split, seeding, how draws may be used) and its known limitations are collected in [conventions and limitations](docs/conventions.md).
+
 ---
 
 ## 🗂 Project Structure
@@ -206,7 +208,7 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 views-skstepshifter/
 ├── README.md               # this file
 ├── LICENSE                 # MIT
-├── docs/estimators.md      # per-estimator reference
+├── docs/                   # estimator catalog, conventions and limitations
 ├── pyproject.toml          # project metadata (PEP 621), built with uv_build
 ├── tests/                  # contract suite
 └── src/views_skstepshifter/
