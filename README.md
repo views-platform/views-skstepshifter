@@ -106,7 +106,7 @@ Which `algorithm` values route where:
 | `hurdle_threshold` | The hurdle threshold the classifier and regression data splits on (e.g. 0 — any violence). | integer ≥ 0; hurdle variants only |
 | `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"probabilistic"` (each non-zero regression draw is replaced with zero with probability `1-p`) or `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes); distributional hurdle only |
 | `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
-| `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, Package only supports `True` due to `prediction_format = "prediction_frame"` |
+| `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, required due to `prediction_format = "prediction_frame"` |
 
 Configs are validated before anything runs — unknown estimator names, mismatched hurdle stages (e.g. a distributional regressor in a point hurdle), missing seeds, or wrong `parameters` shapes fail immediately with a message naming the valid options.
 
@@ -131,7 +131,7 @@ hyperparameters = {
     "time_steps": 36,
     "rng_seed": 9999,
     "parameters": {"n_estimators": 100, "max_depth": 4},
-    "skip_predictions_delivery": False,
+    "skip_predictions_delivery": True,
 }
 ```
 
@@ -164,7 +164,7 @@ hyperparameters = {
     "hurdle_threshold": 0,
     "hurdle_strategy": "probabilistic",
     "pred_samples": 1000,
-    "skip_predictions_delivery": False,
+    "skip_predictions_delivery": True,
 }
 ```
 
