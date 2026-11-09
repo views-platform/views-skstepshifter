@@ -191,17 +191,21 @@ def test_distributional_hurdle_combination(hurdle_strategy, panel, partitions):
         assert (values == 0).any()
 
 
-def test_point_hurdle_is_probability_times_positive_mean(panel, partitions):
+@pytest.mark.parametrize('seed', [5, 18])
+def test_point_hurdle_is_probability_times_positive_count(seed, partitions):
     """GREEN: with feature-blind stages (prior classifier, mean
     regressor) the point hurdle's prediction is exactly
-    ``P(y > 0) * mean(y | y > 0)`` per step — the
-    hurdle expectation identity — mapped onto the count support
-    (rounded to the nearest integer, the package-wide output contract)."""
-    model = fit_model('point_hurdle', panel, partitions)
+    ``rint(P(y > 0) * max(rint(mean(y | y > 0)), 1))`` per step. The
+    regression stage is mapped onto the positive integers before the
+    product, and the product onto the count support. Seed 18 is a panel
+    where rounding the stage first changes the result (1 vs 2), so the
+    order of the two roundings is pinned."""
+    model = fit_model('point_hurdle', make_panel(seed=seed), partitions)
     forecast = model.predict('forecasting')[TARGET]
     for step in STEPS:
         _, y_step = model._prepare_X_y_step(step, TARGET)
-        expected = np.rint((y_step > 0).mean() * y_step[y_step > 0].mean())
+        positive_count = max(np.rint(y_step[y_step > 0].mean()), 1)
+        expected = np.rint((y_step > 0).mean() * positive_count)
         assert np.array_equal(forecast.sel(month_id=TRAIN[1] + step).values, np.full(3, expected))
 
 
