@@ -78,7 +78,8 @@ class SkStepshifterModel(BaseEstimator):
             )
         # Predictions are deliberately rounded to integers. The targets are fatality counts,
         # and a fractional count has no meaning in practice. This also works in combination with
-        # the non-negative hurdle predictions convention.
+        # the hurdle convention that its regression stage always predicts positive counts
+        # (zeros are merged in through the classifier).
         return np.rint(np.clip(predictions, 0, None))
 
     def _resolve_reg_model(self, func_name: str):

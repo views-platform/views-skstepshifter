@@ -33,7 +33,7 @@
 
 SK-Stepshifter provides modelling for **stepwise forecasting** of regression problems, designed for algorithms with scikit-learn-style APIs. In a stepwise setup, you do not train one model for the whole forecast horizon — you train a separate model for each step ahead. The model for step `s` learns to predict a month from the situation as it was `s` months earlier.
 
-Forecasts come in two kinds. **Point predictions** return a single expected value per location and month. **Distributional predictions** return a sample drawn from a predictive distribution, estimated using natively distributional models, representing a forecast with built in uncertainty.
+Forecasts come in two kinds. **Point predictions** return a single expected value per location and month. **Distributional predictions** return a sample drawn from a predictive distribution, estimated using natively distributional models, representing a forecast with built-in uncertainty.
 
 ---
 
@@ -48,7 +48,7 @@ SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles.
 SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
 
 - **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target is above zero, and a regressor estimates the level given that it is. This suits the zero-inflated count targets in conflict forecasting.
-- **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only utilized natively distributional models which estimate row-wise distributions tailed to each individual prediction.
+- **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only uses natively distributional models, which estimate row-wise distributions tailored to each individual prediction.
 
 The estimators behind them are interchangeable, with the following estimators currently supported:
 
@@ -58,7 +58,7 @@ The estimators behind them are interchangeable, with the following estimators cu
 
 For more information on each estimator, see the [estimator overview](docs/estimators.md).
 
-The packaga also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
+The package also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
 
 ---
 
@@ -87,8 +87,8 @@ SK-Stepshifter is configured through the standard views-models config scripts. T
 |---|---|---|
 | `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the algorithm keys listed below |
 | `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
-| `prediction_format` | output type | string; Package only supports `"prediction_frame"` |
-| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
+| `prediction_format` | output type | string; the package only supports `"prediction_frame"` |
+| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm variants below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
 
 Which `algorithm` values route where:
 
