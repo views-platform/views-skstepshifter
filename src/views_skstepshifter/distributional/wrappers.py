@@ -9,6 +9,7 @@ from views_skstepshifter.infrastructure.dummies import dummy_predict
 if TYPE_CHECKING:
     # Type-only imports for the DISTRIBUTIONAL_PREDICTION_WRAPPERS annotations.
     from quantile_forest import RandomForestQuantileRegressor
+    from tabicl import TabICLRegressor
 
     from views_skstepshifter.distributional.drf import (
         DistributionalRandomForestRegressor,
@@ -43,10 +44,19 @@ def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
     return y_hat
 
 
+def tabicl_predict(model: TabICLRegressor, X, sample_size: int) -> np.ndarray:
+    """Wrapper function to ensure consistent prediction output of shape(len(X),
+    sample_size) for TabICL via its quantile output type."""
+    alphas = list(np.linspace(0.0, 1.0, sample_size))
+    y_hat = np.asarray(model.predict(X, output_type='quantiles', alphas=alphas)).round(0)
+    return y_hat
+
+
 # unify predict signature across different distributional regressors
 DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'NGBoostRegressor': ngb_predict,
     'RandomForestQuantileRegressor': qrf_predict,
     'DistributionalRandomForestRegressor': drf_predict,
     'DummyDistributionalRegressor': dummy_predict,
+    'TabICLQuantileRegressor': tabicl_predict,
 }

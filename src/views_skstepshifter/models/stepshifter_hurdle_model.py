@@ -58,6 +58,10 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
                 )
 
                 return PriorDummyClassifier
+            case 'TabICLClassifier':
+                from tabicl import TabICLClassifier
+
+                return TabICLClassifier
             case _:
                 raise ValueError(
                     f'Model {func_name} is not a valid classifier model or is not supported now. '

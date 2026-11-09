@@ -54,6 +54,21 @@ def test_ngb_predict_floors_draws_below_one():
     assert draws.min() >= 1
 
 
+def test_tabicl_predict_returns_draw_matrix():
+    """GREEN: the TabICL wrapper returns (len(X), sample_size) draws —
+    its quantile output type with evenly spaced alphas, matching the
+    wrapper contract every model-level consumer checks."""
+    from tabicl import TabICLRegressor
+    from views_skstepshifter.distributional.wrappers import tabicl_predict
+
+    X, y = panel_xy()
+    tabicl = TabICLRegressor(n_estimators=1, random_state=42, verbose=False)
+    tabicl.fit(X, y)
+    draws = tabicl_predict(tabicl, X, sample_size=10)
+    assert draws.shape == (len(X), 10)
+    assert np.issubdtype(draws.dtype, np.number)
+
+
 @pytest.mark.drf
 def test_drf_predict_returns_draw_matrix():
     """GREEN (opt-in, `-m drf`): the DRF wrapper returns

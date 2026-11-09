@@ -23,6 +23,7 @@ dependencies = [
     "xarray>=2024.3.0",
     "quantile-forest>=1.4.2",
     "ngboost>=0.5.6",
+    "tabicl>=2.2.0,<3.0.0",
     # may need to be revisited in terms of compatibility
     "rpy2>=3.6.9",
     "views_datafactory==1.17.0",

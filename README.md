@@ -52,9 +52,9 @@ SK-Stepshifter models are structured around two independent choices — **with o
 
 The estimators behind them are interchangeable, subject to package catalogs:
 
-- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`
-- **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package)
-- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`
+- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`
+- **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output)
+- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`
 
 The packaga also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
 
@@ -86,14 +86,14 @@ SK-Stepshifter is configured through the standard views-models config scripts. T
 | `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the algorithm keys listed below |
 | `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
 | `prediction_format` | output type | string; Package only supports `"prediction_frame"` |
-| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
+| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
 
 Which `algorithm` values route where:
 
 | `algorithm` | Variant | Also requires |
 |---|---|---|
-| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, (`DummyRegressor`) | point, single-stage | — |
-| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
+| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, (`DummyRegressor`) | point, single-stage | — |
+| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
 | `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg`, `hurdle_threshold` |
 | `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_threshold`, `hurdle_strategy`, `pred_samples` |
 

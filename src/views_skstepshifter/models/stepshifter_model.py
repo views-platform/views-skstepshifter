@@ -96,6 +96,10 @@ class SkStepshifterModel(BaseEstimator):
                 from sklearn.dummy import DummyRegressor
 
                 return DummyRegressor
+            case 'TabICLRegressor':
+                from tabicl import TabICLRegressor
+
+                return TabICLRegressor
             case _:
                 raise ValueError(
                     f'Model {func_name} is not a valid point regression model or is not supported now. '
