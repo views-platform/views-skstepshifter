@@ -206,9 +206,9 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 views-skstepshifter/
 ├── README.md               # this file
 ├── LICENSE                 # MIT
-├── pyproject.toml          # Poetry project file
+├── pyproject.toml          # project metadata (PEP 621), built with uv_build
 ├── tests/                  # contract suite
-└── views_skstepshifter/
+└── src/views_skstepshifter/
     ├── distributional/     # sample-producing backends (NGBoost, quantile forest, DRF)
     ├── infrastructure/     # config validation, output conversion, baseline dummies
     ├── manager/            # the platform-facing manager
