@@ -10,7 +10,7 @@ The four variants each declare a schema here:
   catalog, ``DISTRIBUTIONAL_PREDICTION_WRAPPERS`` keys — extend both together);
 - :class:`PointHurdleConfig` — the point Hurdle variant, which
   additionally declares its stage estimators (``model_clf`` /
-  ``model_reg``) and ``hurdle_threshold``;
+  ``model_reg``);
 - :class:`DistributionalHurdleConfig` — the distributional Hurdle
   variant, which adds ``hurdle_strategy`` and ``pred_samples`` on top.
 
@@ -149,17 +149,11 @@ class DistributionalRegressorConfig(_StepshifterConfigBase):
 
 
 class PointHurdleConfig(_StepshifterConfigBase):
-    """Point Hurdle variant: stage estimators and the threshold."""
+    """Point Hurdle variant: the stage estimators."""
 
     algorithm: Literal['SkStepshifterHurdleModel']
     model_clf: ClassifierName
     model_reg: PointRegressorName
-    hurdle_threshold: int = Field(ge=0)
-
-    @field_validator('hurdle_threshold', mode='before')
-    @classmethod
-    def _hurdle_threshold_not_bool(cls, value: int) -> int:
-        return _reject_bool(value, 'hurdle_threshold')
 
     @model_validator(mode='after')
     def _parameters_hold_stage_kwargs(self) -> Self:
@@ -175,12 +169,6 @@ class DistributionalHurdleConfig(DistributionalRegressorConfig):
     model_clf: ClassifierName
     model_reg: DistributionalRegressorName
     hurdle_strategy: Literal['probabilistic', 'shares']
-    hurdle_threshold: int = Field(ge=0)
-
-    @field_validator('hurdle_threshold', mode='before')
-    @classmethod
-    def _hurdle_threshold_not_bool(cls, value: int) -> int:
-        return _reject_bool(value, 'hurdle_threshold')
 
     @model_validator(mode='after')
     def _parameters_hold_stage_kwargs(self) -> Self:

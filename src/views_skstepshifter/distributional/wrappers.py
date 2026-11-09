@@ -38,9 +38,6 @@ def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
     """Wrapper function to ensure consistent prediction output of shape(len(X),
     sample_size) for NGBoost."""
     y_hat = ngb.predict(X, sample_size=sample_size)
-    # predicted output includes 0 - replace with 1 in line with the non-zero prediction logic
-    # expected by the hurdle combination strategies.
-    y_hat[y_hat < 1] = 1
     return y_hat
 
 

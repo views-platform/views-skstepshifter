@@ -17,7 +17,7 @@ from views_skstepshifter.models.stepshifter_hurdle_model import (
 
 class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStepshifterModel):
     """Two-stage distributional hurdle: a probabilistic binary
-    classifier for P(target > threshold) and a natively distributional
+    classifier for P(target > 0) and a natively distributional
     positive-stage regressor, combined per the configured
     ``hurdle_strategy``.
 
@@ -95,7 +95,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 f'draws with shape {preds_reg.shape}; expected '
                 f'{(len(X), self._pred_samples)}.'
             )
-        preds_reg = self._enforce_count_support(preds_reg, target=target, step=step)
+        preds_reg = self._enforce_positive_count_predictions(preds_reg, target=target, step=step)
 
         preds_reg = xr.DataArray(
             data=preds_reg[np.newaxis, :, :],

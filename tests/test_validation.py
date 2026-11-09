@@ -88,7 +88,6 @@ def test_hurdle_estimators_must_match_the_declared_variant(variant, override, fi
     [
         ('rng_seed', -1, 'greater than or equal to 0'),
         ('pred_samples', 0, 'greater than or equal to 1'),
-        ('hurdle_threshold', -2, 'greater than or equal to 0'),
         ('regression_targets', [], 'at least 1 item'),
     ],
 )
@@ -98,7 +97,6 @@ def test_field_boundaries_are_enforced(field, bad_value, message):
     variant = {
         'rng_seed': 'point_single',
         'pred_samples': 'dist_single',
-        'hurdle_threshold': 'point_hurdle',
         'regression_targets': 'point_single',
     }[field]
     with pytest.raises(ConfigContractError) as error:
@@ -106,14 +104,13 @@ def test_field_boundaries_are_enforced(field, bad_value, message):
     assert message in str(error.value)
 
 
-@pytest.mark.parametrize('field', ['rng_seed', 'pred_samples', 'hurdle_threshold'])
+@pytest.mark.parametrize('field', ['rng_seed', 'pred_samples'])
 def test_bools_masquerading_as_numbers_are_rejected(field):
     """RED: pydantic's lax mode would coerce True to 1 silently — the
     mode="before" guards must catch the raw bool first."""
     variant = {
         'rng_seed': 'point_single',
         'pred_samples': 'dist_single',
-        'hurdle_threshold': 'dist_hurdle',
     }[field]
     with pytest.raises(ConfigContractError) as error:
         validate_config({**VALID[variant], field: True})

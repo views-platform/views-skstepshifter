@@ -9,7 +9,7 @@ The panel factory encodes the two structural constraints every model
 test depends on: the panel spans at least 13 months past
 ``train_end`` (evaluation sequences read feature months up to
 ``train_end + 12``), and the zero-inflation leaves positives above the
-hurdle threshold in every step's training window.
+zero in every step's training window.
 """
 
 from __future__ import annotations
@@ -111,7 +111,6 @@ def make_config(variant: str, **overrides: Any) -> dict:
             model_clf='DummyClassifier',
             model_reg='DummyRegressor',
             parameters={'clf': {}, 'reg': {}},
-            hurdle_threshold=0,
         )
     elif variant == 'dist_single':
         config.update(model_reg='DummyDistributionalRegressor', parameters={}, pred_samples=5)
@@ -122,7 +121,6 @@ def make_config(variant: str, **overrides: Any) -> dict:
             parameters={'clf': {}, 'reg': {}},
             pred_samples=5,
             hurdle_strategy='probabilistic',
-            hurdle_threshold=0,
         )
     else:
         raise ValueError(f'Unknown variant {variant!r}')
@@ -283,7 +281,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
         'def get_hp_config():\n'
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
         '        "pred_samples": 5, "hurdle_strategy": "probabilistic",\n'
-        '        "hurdle_threshold": 0, "model_clf": "DummyClassifier",\n'
+        '        "model_clf": "DummyClassifier",\n'
         '        "model_reg": "DummyDistributionalRegressor"}\n'
     )
     return root

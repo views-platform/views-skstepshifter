@@ -111,7 +111,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
                 f'draws with shape {preds_raw.shape}; expected '
                 f'{(len(X), self._pred_samples)}. Check the wrapper.'
             )
-        preds_raw = self._enforce_count_support(preds_raw, target=target, step=step)
+        preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
 
         return xr.DataArray(
             data=preds_raw[np.newaxis, :, :],

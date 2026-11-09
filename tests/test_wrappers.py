@@ -38,11 +38,11 @@ def test_qrf_predict_returns_draw_matrix():
     assert np.issubdtype(draws.dtype, np.number)
 
 
-def test_ngb_predict_floors_draws_below_one():
-    """GREEN: the NGBoost wrapper draws from the predictive
-    distribution and floors values below 1 to 1 — the hurdle
-    combination's positive-stage support contract (draws must land in
-    the positive integers the hurdle expects)."""
+def test_ngb_predict_returns_rounded_draw_matrix():
+    """GREEN: the NGBoost wrapper returns (len(X), sample_size) rounded
+    draws from the predictive distribution and applies no floor — the
+    hurdle's positive-stage floor lives in the hurdle model, so
+    single-stage NGBoost keeps its zeros."""
     from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
     from views_skstepshifter.distributional.wrappers import ngb_predict
 
@@ -51,7 +51,7 @@ def test_ngb_predict_floors_draws_below_one():
     ngb.fit(X, y)
     draws = ngb_predict(ngb, X, sample_size=10)
     assert draws.shape == (len(X), 10)
-    assert draws.min() >= 1
+    assert np.array_equal(draws, np.rint(draws))
 
 
 def test_ngb_draws_are_seeded_by_random_state():

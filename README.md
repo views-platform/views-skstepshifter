@@ -47,7 +47,7 @@ SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles.
 
 SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
 
-- **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target exceeds a threshold, and a regressor estimates the level given that it does. This suits the zero-inflated count targets in conflict forecasting.
+- **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target is above zero, and a regressor estimates the level given that it is. This suits the zero-inflated count targets in conflict forecasting.
 - **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only utilized natively distributional models which estimate row-wise distributions tailed to each individual prediction.
 
 The estimators behind them are interchangeable, with the following estimators currently supported:
@@ -96,8 +96,8 @@ Which `algorithm` values route where:
 |---|---|---|
 | `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, (`DummyRegressor`) | point, single-stage | — |
 | `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
-| `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg`, `hurdle_threshold` |
-| `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_threshold`, `hurdle_strategy`, `pred_samples` |
+| `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg` |
+| `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_strategy`, `pred_samples` |
 
 **In `config_hyperparameters.py`:**
 
@@ -105,7 +105,6 @@ Which `algorithm` values route where:
 |---|---|---|
 | `rng_seed` | Shared random seed across all random components. | integer ≥ 0 |
 | `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
-| `hurdle_threshold` | The hurdle threshold the classifier and regression data splits on (e.g. 0 — any violence). | integer ≥ 0; hurdle variants only |
 | `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"probabilistic"` (each non-zero regression draw is replaced with zero with probability `1-p`) or `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes); distributional hurdle only |
 | `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
 | `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, required due to `prediction_format = "prediction_frame"` |
@@ -163,7 +162,6 @@ hyperparameters = {
         "clf": {"n_estimators": 100},
         "reg": {"n_estimators": 200, "learning_rate": 0.01},
     },
-    "hurdle_threshold": 0,
     "hurdle_strategy": "probabilistic",
     "pred_samples": 1000,
     "skip_predictions_delivery": True,

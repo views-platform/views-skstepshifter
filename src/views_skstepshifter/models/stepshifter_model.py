@@ -63,13 +63,23 @@ class SkStepshifterModel(BaseEstimator):
         return estimator
 
     @staticmethod
-    def _enforce_count_support(predictions: np.ndarray, *, target: str, step: int) -> np.ndarray:
-        """Reject nonfinite forecasts and clip negative count predictions to zero."""
+    def _enforce_count_format(predictions: np.ndarray, *, target: str, step: int) -> np.ndarray:
+        """Reject nonfinite forecasts and ensure predictions represent fatality counts.
+
+        The single output gate for every variant: point predictions, the
+        point hurdle's ``p * y_hat``, and distributional draws all pass
+        through here. Negative values are clipped to zero, then values are
+        rounded to the nearest integer (``np.rint``, halves to even, the
+        same rule as the wrappers' ``.round(0)``).
+        """
         if not np.isfinite(predictions).all():
             raise ValueError(
                 f"Predictions for target '{target}' at step {step} contain NaN or infinity."
             )
-        return np.clip(predictions, 0, None)
+        # Predictions are deliberately rounded to integers. The targets are fatality counts,
+        # and a fractional count has no meaning in practice. This also works in combination with
+        # the non-negative hurdle predictions convention.
+        return np.rint(np.clip(predictions, 0, None))
 
     def _resolve_reg_model(self, func_name: str):
         """Lookup table for supported point regression models.
@@ -155,7 +165,7 @@ class SkStepshifterModel(BaseEstimator):
            cannot train on incomplete covariates, and the paired label
            rows go with them to keep X and y row-aligned.
 
-        Stage-specific label derivation (binary ``y > threshold`` for the
+        Stage-specific label derivation (binary ``y > 0`` for the
         hurdle classifier, positive-row filtering for the hurdle
         regressor) deliberately lives in the hurdle ``_fit_by_step``,
         never here: it selects *label rows*, never covariate rows.
@@ -268,7 +278,7 @@ class SkStepshifterModel(BaseEstimator):
                 f'Regressor for step {step} returned predictions with '
                 f'shape {preds_raw.shape}; expected {(len(X),)}.'
             )
-        preds_raw = self._enforce_count_support(preds_raw, target=target, step=step)
+        preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
 
         return xr.DataArray(
             data=preds_raw[np.newaxis, :],

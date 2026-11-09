@@ -128,13 +128,36 @@ def test_distributional_outputs_carry_draw_axis(variant, panel, partitions):
     assert np.issubdtype(forecast.values.dtype, np.number)
 
 
-@pytest.mark.parametrize('variant', VARIANT_CLASSES)
+@pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
 def test_negative_count_predictions_are_clipped_by_the_model(variant, panel, partitions):
-    """RED: every model variant owns count support and clips negative
-    final predictions before they reach the frame boundary."""
+    """RED: the single-stage variants own count support and clip negative
+    final predictions before they reach the frame boundary. (Hurdle
+    regressor output is raised to 1 instead — see
+    ``test_hurdle_positive_stage_is_raised_to_one``.)"""
     model = fit_model(variant, panel, partitions)
     replace_first_step_model(model, variant, -2.0)
     assert (predict_first_step(model).values == 0).all()
+
+
+@pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
+@pytest.mark.parametrize('raw_value', [-2.0, 0.0, 0.4])
+def test_hurdle_positive_stage_is_raised_to_one(variant, raw_value, panel, partitions):
+    """RED: the hurdle regressor models ``y | y > 0``, so its output is
+    raised to 1 before the stages combine — negative, zero, and
+    sub-unit values alike. With a certain classifier (p = 1) the
+    combined output equals 1."""
+    model = fit_model(variant, panel, partitions)
+    replace_first_step_model(model, variant, raw_value)
+    assert (predict_first_step(model).values == 1).all()
+
+
+@pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
+def test_hurdle_positive_stage_above_floor_is_only_rounded(variant, panel, partitions):
+    """GREEN: positive-stage values already above the floor pass through,
+    rounded to the nearest integer — the floor never inflates valid output."""
+    model = fit_model(variant, panel, partitions)
+    replace_first_step_model(model, variant, 3.4)
+    assert (predict_first_step(model).values == 3).all()
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
@@ -171,14 +194,35 @@ def test_distributional_hurdle_combination(hurdle_strategy, panel, partitions):
 def test_point_hurdle_is_probability_times_positive_mean(panel, partitions):
     """GREEN: with feature-blind stages (prior classifier, mean
     regressor) the point hurdle's prediction is exactly
-    ``P(y > threshold) * mean(y | y > threshold)`` per step — the
-    hurdle expectation identity."""
+    ``P(y > 0) * mean(y | y > 0)`` per step — the
+    hurdle expectation identity — mapped onto the count support
+    (rounded to the nearest integer, the package-wide output contract)."""
     model = fit_model('point_hurdle', panel, partitions)
     forecast = model.predict('forecasting')[TARGET]
     for step in STEPS:
         _, y_step = model._prepare_X_y_step(step, TARGET)
-        expected = (y_step > 0).mean() * y_step[y_step > 0].mean()
-        assert np.allclose(forecast.sel(month_id=TRAIN[1] + step).values, expected)
+        expected = np.rint((y_step > 0).mean() * y_step[y_step > 0].mean())
+        assert np.array_equal(forecast.sel(month_id=TRAIN[1] + step).values, np.full(3, expected))
+
+
+@pytest.mark.parametrize('variant', VARIANT_CLASSES)
+def test_all_outputs_are_non_negative_integers(variant, panel, partitions):
+    """GREEN: every variant's output lies on the count support —
+    non-negative integer values, for point predictions as well as
+    draws (the package-wide contract in ``_enforce_count_format``)."""
+    for da in fit_model(variant, panel, partitions).predict('calibration')[TARGET]:
+        values = da.values
+        assert (values >= 0).all()
+        assert np.array_equal(values, np.rint(values))
+
+
+def test_count_support_rounds_point_values_half_to_even():
+    """BEIGE: the output gate clips negatives to zero, then rounds to the
+    nearest integer with ``np.rint`` (halves to even), the same rule as
+    the distributional wrappers' ``.round(0)``."""
+    raw = np.array([-1.2, 0.3, 0.5, 1.5, 2.5, 2.7])
+    out = SkStepshifterModel._enforce_count_format(raw, target=TARGET, step=1)
+    assert np.array_equal(out, [0.0, 0.0, 0.0, 2.0, 2.0, 3.0])
 
 
 def test_same_seed_reproduces_identical_forecasts(panel, partitions):
@@ -372,7 +416,9 @@ def test_unknown_hurdle_strategy_fails_at_predict_time(panel, partitions):
 
 
 def test_no_positive_observations_fails_loudly(panel, partitions):
-    """RED: a threshold above every training value leaves the positive
-    stage unfit-able — the fit fails loudly instead of silently."""
+    """RED: a training window without a single positive target leaves
+    the positive stage unfit-able — the fit fails loudly instead of
+    silently."""
+    all_zero = panel.assign(**{TARGET: 0.0})
     with pytest.raises(ValueError, match='No positive training observations'):
-        fit_model('point_hurdle', panel, partitions, hurdle_threshold=1000)
+        fit_model('point_hurdle', all_zero, partitions)
