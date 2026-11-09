@@ -76,7 +76,7 @@ def test_ngb_draws_are_seeded_by_random_state():
 
 def test_tabicl_predict_returns_draw_matrix():
     """GREEN: the TabICL wrapper returns (len(X), sample_size) draws —
-    its quantile output type with evenly spaced alphas, matching the
+    its quantile output type at the bin midpoints, matching the
     wrapper contract every model-level consumer checks."""
     from tabicl import TabICLRegressor
     from views_skstepshifter.distributional.wrappers import tabicl_predict
@@ -87,6 +87,28 @@ def test_tabicl_predict_returns_draw_matrix():
     draws = tabicl_predict(tabicl, X, sample_size=10)
     assert draws.shape == (len(X), 10)
     assert np.issubdtype(draws.dtype, np.number)
+
+
+class RecordingQuantileModel:
+    """Stand-in for the quantile backends: records the requested levels."""
+
+    def predict(self, X, quantiles=None, alphas=None, **_):
+        self.levels = np.asarray(quantiles if alphas is None else alphas)
+        return np.zeros((len(X), len(self.levels)))
+
+
+@pytest.mark.parametrize('wrapper', ['qrf_predict', 'tabicl_predict'])
+@pytest.mark.parametrize('sample_size', [1, 10])
+def test_quantile_wrappers_request_bin_midpoints(wrapper, sample_size):
+    """BEIGE: both grid backends request the midpoints of ``sample_size``
+    equal-probability bins, ``(k + 0.5) / sample_size`` — never the 0 and 1
+    quantiles."""
+    from views_skstepshifter.distributional import wrappers
+
+    model = RecordingQuantileModel()
+    getattr(wrappers, wrapper)(model, np.zeros((3, 2)), sample_size=sample_size)
+    expected = (np.arange(sample_size) + 0.5) / sample_size
+    np.testing.assert_allclose(model.levels, expected)
 
 
 @pytest.mark.drf

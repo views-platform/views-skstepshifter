@@ -17,12 +17,21 @@ if TYPE_CHECKING:
     from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
 
 
+def quantile_midpoints(sample_size: int) -> list[float]:
+    """Quantile levels for grid-based draws: the midpoints of ``sample_size``
+    equal-probability bins, ``(k + 0.5) / sample_size``.
+
+    Each draw stands for an equal share of the distribution, and the levels
+    stay off 0 and 1, where parametric tails (TabICL) give extreme values.
+    """
+    return list((np.arange(sample_size) + 0.5) / sample_size)
+
+
 def qrf_predict(qrf: RandomForestQuantileRegressor, X, sample_size: int) -> np.ndarray:
     """Wrapper function to ensure consistent prediction output of shape(len(X),
     sample_size) for Quantile Random Forest."""
-    y_hat = qrf.predict(
-        X, quantiles=list(np.linspace(0, 1, sample_size)), interpolation='linear'
-    ).round(0)
+    quantiles = quantile_midpoints(sample_size)
+    y_hat = qrf.predict(X, quantiles=quantiles, interpolation='linear').round(0)
     return y_hat
 
 
@@ -44,7 +53,7 @@ def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
 def tabicl_predict(model: TabICLRegressor, X, sample_size: int) -> np.ndarray:
     """Wrapper function to ensure consistent prediction output of shape(len(X),
     sample_size) for TabICL via its quantile output type."""
-    alphas = list(np.linspace(0.0, 1.0, sample_size))
+    alphas = quantile_midpoints(sample_size)
     y_hat = np.asarray(model.predict(X, output_type='quantiles', alphas=alphas)).round(0)
     return y_hat
 
