@@ -205,6 +205,31 @@ def test_predict_time_rng_advances_on_one_instance(panel, partitions):
     assert not np.array_equal(first, second)
 
 
+def test_ngboost_forecasts_are_owned_by_rng_seed(panel, partitions):
+    """GREEN: a sampling backend (NGBoost) reproduces identical draws
+    under the same ``rng_seed`` and different draws under a different
+    one — the config-declared seed reaches the estimator's sampling
+    through its ``random_state`` pin, never numpy's global state. Run as
+    the hurdle positive stage: the default LogNormal cannot fit the
+    zero-inflated single-stage target."""
+
+    def forecast(seed, global_seed):
+        np.random.seed(global_seed)
+        model = fit_model(
+            'dist_hurdle',
+            panel,
+            partitions,
+            model_reg='NGBoostRegressor',
+            parameters={'clf': {}, 'reg': {'n_estimators': 5}},
+            pred_samples=20,
+            rng_seed=seed,
+        )
+        return model.predict('forecasting')[TARGET].values
+
+    assert np.array_equal(forecast(42, global_seed=0), forecast(42, global_seed=99))
+    assert not np.array_equal(forecast(42, global_seed=0), forecast(7, global_seed=0))
+
+
 def test_save_load_roundtrip_reproduces_first_forecast(panel, partitions, tmp_path):
     """GREEN: a pickled artifact reproduces the first forecast of a
     same-seed fresh instance — the persistence contract the manager's

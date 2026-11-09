@@ -54,6 +54,26 @@ def test_ngb_predict_floors_draws_below_one():
     assert draws.min() >= 1
 
 
+def test_ngb_draws_are_seeded_by_random_state():
+    """GREEN: NGBoost's predictive draws are seeded from the estimator's
+    own ``random_state`` (the pin the models set from ``rng_seed``),
+    never numpy's global state — same seed, identical draws whatever
+    the global state; different seed, different draws."""
+    from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
+    from views_skstepshifter.distributional.wrappers import ngb_predict
+
+    X, y = panel_xy()
+
+    def draws(seed, global_seed):
+        ngb = NGBRegressorWrapper(n_estimators=5, verbose=False, random_state=seed)
+        ngb.fit(X, y)
+        np.random.seed(global_seed)
+        return ngb_predict(ngb, X, sample_size=50)
+
+    assert np.array_equal(draws(42, global_seed=0), draws(42, global_seed=99))
+    assert not np.array_equal(draws(42, global_seed=0), draws(7, global_seed=0))
+
+
 def test_tabicl_predict_returns_draw_matrix():
     """GREEN: the TabICL wrapper returns (len(X), sample_size) draws —
     its quantile output type with evenly spaced alphas, matching the
@@ -88,6 +108,29 @@ def test_drf_predict_returns_draw_matrix():
     drf.fit(X, y)
     draws = drf_predict(drf, X, sample_size=5)
     assert draws.shape == (len(X), 5)
+
+
+@pytest.mark.drf
+def test_drf_draws_are_seeded_by_random_state():
+    """GREEN (opt-in, `-m drf`): DRF's weighted resampling is seeded from
+    the estimator's own ``random_state`` — repeated draws from one fitted
+    forest are identical; a different seed gives different draws (no
+    hard-coded internal seed)."""
+    pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
+
+    from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
+    from views_skstepshifter.distributional.wrappers import drf_predict
+
+    X, y = panel_xy()
+
+    def fitted(seed):
+        return DistributionalRandomForestRegressor(num_trees=10, random_state=seed).fit(X, y)
+
+    drf = fitted(42)
+    assert np.array_equal(drf_predict(drf, X, sample_size=20), drf_predict(drf, X, sample_size=20))
+    assert not np.array_equal(
+        drf_predict(drf, X, sample_size=20), drf_predict(fitted(7), X, sample_size=20)
+    )
 
 
 def test_model_rejects_wrong_shape_regressor_output(panel, partitions):

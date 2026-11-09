@@ -94,8 +94,20 @@ class NGBRegressorWrapper(BaseEstimator):
         self.is_fitted_ = True
 
     def predict(self, X, sample_size=1000):
-        """implements the pred_dist prediction method needed for our problem"""
+        """Draw ``sample_size`` values per row from the predicted distribution.
+
+        Sampling is seeded from the estimator's ``random_state`` (pinned
+        from the config's ``rng_seed`` by the models) with a fresh
+        generator per call — never numpy's global state.
+
+        Returns:
+            Rounded draws of shape ``(len(X), sample_size)``.
+        """
         check_is_fitted(self, 'is_fitted_')
-        y_hat = self.estimator_.pred_dist(X)
-        y_hat = np.array([y_hat.rvs() for i in range(sample_size)]).T.round(0)
+        rng = np.random.default_rng(self.random_state)
+        y_dist = self.estimator_.pred_dist(X)
+        # the ngboost distribution delegates rvs to its frozen scipy distribution,
+        # whose parameters are per-row arrays: size (sample_size, n_rows) broadcasts
+        # one independent column of draws per row.
+        y_hat = y_dist.rvs(size=(sample_size, len(X)), random_state=rng).T.round(0)
         return y_hat

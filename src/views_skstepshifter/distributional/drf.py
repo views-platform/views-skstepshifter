@@ -358,7 +358,9 @@ class DistributionalRandomForestRegressor(BaseEstimator):
                 n = 100
             # modified from source for speed reasons, but quite confident its the same
             sample = np.zeros((X.shape[0], y.shape[1], n))
-            rng = np.random.default_rng(290421007664171484893943332734122392547)
+            # seeded from the estimator's random_state (pinned from the config's
+            # rng_seed by the models), fresh per call.
+            rng = np.random.default_rng(self.random_state)
             idx_array = np.array(range(y.shape[0]))
             for i in range(X.shape[0]):
                 p = weights[i, :]
