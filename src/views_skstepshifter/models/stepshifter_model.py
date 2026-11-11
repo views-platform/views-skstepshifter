@@ -17,18 +17,46 @@ logger = logging.getLogger(__name__)
 
 
 class SkStepshifterModel(BaseEstimator):
-    """Point stepshifter: one native tabular regressor per step and target.
+    """Stepshifter model that fits one point regressor per forecast step and target.
 
-    The rolling-origin design shared by the whole family: for sequence
-    ``s`` the covariate snapshot at month ``train_end + s`` is the
-    feature matrix, and each step's prediction lands at
-    ``origin + step``. Point predictions are scalars in ``pred_<target>``.
+    This is the base class of the model family. The model for step ``s``
+    learns to predict month ``t`` from the features at month ``t - s``.
+    Forecasts are made from one or more origins after the end of the
+    training window. Data preparation, fitting, the prediction loop and
+    estimator seeding are implemented here and shared by all variants.
+    Subclasses replace the estimator catalog and the per-step prediction,
+    and the hurdle variants also replace the fit.
 
-    Subclasses override ``_resolve_reg_model`` and the
-    ``_predict_step``/``_predict_sequence`` pair; the Hurdle subclass
-    additionally overrides ``_fit_by_step`` (two-stage fit). ``fit``,
-    ``predict``, the data preparation, and the estimator seeding never
-    change per variant.
+    Args:
+        config (dict): Merged model config, already checked by the config gate.
+        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
+            ``test`` month ranges.
+
+    Attributes:
+        models: The fitted estimators.
+        steps: The configured forecast steps.
+        targets: The configured target names.
+        config: The merged model config.
+        rng: Random generator seeded from ``rng_seed``, used for
+            model-level sampling.
+
+    Methods:
+        fit: Fit the estimators for all forecast steps and targets.
+        predict: Generate predictions for all targets.
+        save: Save the fitted model as a pickle file.
+        _set_random_state: Set an estimator's ``random_state`` to the
+            config's ``rng_seed``.
+        _enforce_count_format: Validate predictions and convert them to
+            non-negative integer counts.
+        _resolve_reg_model: Return the estimator class for a point
+            regressor name.
+        _process_data: Prepare the input panel for training and prediction.
+        _prepare_X_y_step: Build the feature matrix and labels for one
+            forecast step.
+        _fit_by_step: Fit one estimator per forecast step for a target.
+        _predict_step: Predict one forecast step from the features at the
+            forecast origin.
+        _predict_sequence: Predict all forecast steps from one origin.
     """
 
     def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
@@ -51,12 +79,11 @@ class SkStepshifterModel(BaseEstimator):
         self.rng = np.random.default_rng(self._rng_seed)
         self._reg = self._resolve_reg_model(self._config['model_reg'])
 
-    def _set_random_state(self, estimator):
-        """Seed ``estimator`` from the config-declared ``rng_seed`` when it accepts one.
+    def _set_random_state(self, estimator: BaseEstimator) -> BaseEstimator:
+        """Set an estimator's ``random_state`` to the config's ``rng_seed``.
 
-        Estimators without a ``random_state`` parameter (the dummies)
-        pass through untouched; this is a capability check, not a
-        silent skip of a misconfigured seed.
+        This is the only way the seed reaches the estimators. Estimators
+        without a ``random_state`` parameter are returned unchanged.
         """
         if 'random_state' in estimator.get_params():
             estimator.set_params(random_state=self._rng_seed)
@@ -64,13 +91,22 @@ class SkStepshifterModel(BaseEstimator):
 
     @staticmethod
     def _enforce_count_format(predictions: np.ndarray, *, target: str, step: int) -> np.ndarray:
-        """Reject nonfinite forecasts and ensure predictions represent fatality counts.
+        """Validate predictions and convert them to non-negative integer counts.
 
-        The single output gate for every variant: point predictions, the
-        point hurdle's ``p * y_hat``, and distributional draws all pass
-        through here. Negative values are clipped to zero, then values are
-        rounded to the nearest integer (``np.rint``, halves to even, the
-        same rule as the wrappers' ``.round(0)``).
+        Every model variant applies this to its predictions before
+        returning them.
+
+        Args:
+            predictions (np.ndarray): Raw predictions or draws.
+            target (str): Target name, for the error message.
+            step (int): Forecast step, for the error message.
+
+        Returns:
+            np.ndarray: The predictions clipped at zero and rounded to
+            integers.
+
+        Raises:
+            ValueError: If any prediction is NaN or infinite.
         """
         if not np.isfinite(predictions).all():
             raise ValueError(
@@ -82,12 +118,14 @@ class SkStepshifterModel(BaseEstimator):
         # (zeros are merged in through the classifier).
         return np.rint(np.clip(predictions, 0, None))
 
-    def _resolve_reg_model(self, func_name: str):
-        """Lookup table for supported point regression models.
+    def _resolve_reg_model(self, func_name: str) -> type:
+        """Return the estimator class for a point regressor name.
 
-        The imports are lazy per branch (mirroring the distributional
-        resolvers): a backend is only imported when a config actually
-        selects it.
+        Backends are imported lazily, so only the selected one has to be
+        installed.
+
+        Raises:
+            ValueError: If the name is not a supported point regressor.
         """
 
         match func_name:
@@ -117,10 +155,19 @@ class SkStepshifterModel(BaseEstimator):
                     f'Change the model in the config file.'
                 )
 
-    def _process_data(self, df: pd.DataFrame):
-        """
-        Countries appear and disappear, so we are predicting countries that exist in the last month of the training data.
-        If the country appeared earlier but don't have data previously, we will fill the missing data with 0.
+    def _process_data(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Prepare the input panel for training and prediction.
+
+        Only units present in the panel's last month are modelled. Months
+        where such a unit is missing are filled with zeros, so every unit
+        has a full history, and missing feature values are median-imputed.
+
+        Args:
+            df (pd.DataFrame): Panel indexed by (time, unit), with features and
+                targets as columns.
+
+        Returns:
+            pd.DataFrame: The rectangular, imputed panel.
         """
 
         # set up
@@ -150,41 +197,26 @@ class SkStepshifterModel(BaseEstimator):
         return df
 
     def _prepare_X_y_step(self, step: int, target: str) -> tuple[pd.DataFrame, pd.Series]:
-        """Horizon-aligned training matrix for one step.
+        """Build the feature matrix and labels for one forecast step.
 
-        X = the covariates at month ``t - step`` per unit (the only lag the
-        stepshifter design uses), y = the target at month ``t``.
-
-        Order of operations, explicit and load-bearing:
-        1. shift the FULL processed panel's covariates by ``step`` — a label
-           month ``t`` pairs with the covariate snapshot at calendar month
-           ``t - step``, whatever the panel holds there;
-        2. mask label rows to the train window ``[_train_start, _train_end]``
-           and cut the first ``step`` panel months (no feature exists
-           ``step`` months before the panel start);
-        3. drop rows whose feature snapshot contains NaN — the estimators
-           cannot train on incomplete covariates, and the paired label
-           rows go with them to keep X and y row-aligned.
-
-        Stage-specific label derivation (binary ``y > 0`` for the
-        hurdle classifier, positive-row filtering for the hurdle
-        regressor) deliberately lives in the hurdle ``_fit_by_step``,
-        never here: it selects *label rows*, never covariate rows.
-        Filtering the frame before shifting would instead pair a label
-        month ``t`` with the covariates of the step-th previous
-        *surviving* row.
-
-        The shift assumes the panel rectangle guaranteed by
-        ``_process_data`` (every unit present in every month), so a
-        per-unit positional shift equals a calendar-month shift.
+        Each label at month ``t`` is paired with the features at month
+        ``t - step``. The features are shifted on the full panel before
+        any rows are selected, so the pairing is always exactly ``step``
+        calendar months apart. Rows are then limited to the
+        training window, and rows with incomplete features are dropped.
+        Stage-specific label handling, such as the hurdles' split at zero,
+        happens after this, in ``_fit_by_step``.
 
         Args:
-            step: the forecast horizon (covariate lag) to shift by.
-            target: the target column for y.
+            step (int): Forecast step, i.e. the covariate lag.
+            target (str): Target column to use as the label.
 
         Returns:
-            (X, y): feature frame and label series, row-aligned on the
-            training-window label months.
+            tuple[pd.DataFrame, pd.Series]: Features and labels, row-aligned on
+            the training-window months.
+
+        Raises:
+            ValueError: If no complete feature rows remain.
         """
         panel = self._df_processed
 
@@ -217,6 +249,14 @@ class SkStepshifterModel(BaseEstimator):
         return X_step, y_step
 
     def _fit_by_step(self, target: str) -> dict[int, Any]:
+        """Fit one estimator per forecast step for a target.
+
+        Args:
+            target (str): Target column to fit.
+
+        Returns:
+            dict[int, Any]: The fitted estimators, keyed by step.
+        """
         step_models = {}
         for step in tqdm(self._steps, desc=f'fits for {target}'):
             X_step, y_step = self._prepare_X_y_step(step, target)
@@ -225,14 +265,15 @@ class SkStepshifterModel(BaseEstimator):
             step_models[step] = model
         return step_models
 
-    def fit(self, df: pd.DataFrame):
-        """
-        Train the per-step regressors for each target.
+    def fit(self, df: pd.DataFrame) -> None:
+        """Fit the estimators for all forecast steps and targets.
 
-        Each step's model is fit on the horizon-aligned training matrix
-        from ``_prepare_X_y_step`` (features at ``t - step``, label at
-        ``t``) and stored in ``_models_by_target[target][step]`` for
-        ``_predict_sequence``.
+        The processed panel is stored on the model, because prediction
+        reads the features at the forecast origins from it.
+
+        Args:
+            df (pd.DataFrame): Panel indexed by (time, unit), covering the
+                training window and the forecast origins.
         """
         self._df_processed = self._process_data(df)
 
@@ -250,24 +291,23 @@ class SkStepshifterModel(BaseEstimator):
         target: str,
         X: pd.DataFrame,
     ) -> xr.DataArray:
-        """Point prediction for one step.
-
-        Diagonal: the covariate snapshot at ``feature_month`` is the
-        feature matrix, and the output lands at
-        ``feature_month + step`` — a scalar per (month, level)
-        coordinate, dims ``(month_id, level)``.
+        """Predict one forecast step from the features at the forecast origin.
 
         Args:
-            step: the forecast horizon.
-            feature_month: the rolling-origin month the output lands
-                relative to (``feature_month + step``).
-            target: the target the output is named after.
-            X: the feature snapshot at the origin, extracted once per
-                sequence by ``_predict_sequence`` and shared by every
-                step.
+            step (int): Forecast step; the prediction lands at
+                ``feature_month + step``.
+            feature_month (int): Forecast origin, the month the features are
+                taken from.
+            target (str): Target to predict.
+            X (pd.DataFrame): Features at the forecast origin, one row per
+                unit.
 
         Returns:
-            An ``xr.DataArray`` named ``pred_<target>``.
+            xr.DataArray: Point predictions named ``pred_<target>``, with dims
+            (month, unit).
+
+        Raises:
+            ValueError: If the estimator returns an unexpected shape.
         """
         output_month = feature_month + step
 
@@ -293,16 +333,19 @@ class SkStepshifterModel(BaseEstimator):
 
     def _predict_sequence(
         self,
-        sequence_number,
+        sequence_number: int,
         target: str,
     ) -> xr.DataArray:
-        """One rolling-origin sequence as a native DataArray.
+        """Predict all forecast steps from one origin.
 
-        The concatenated result is the model's canonical output: dims
-        ``(month_id, level)`` with one scalar per (month, unit) cell
-        and the sequence's step months along the time dimension. The
-        views-frames boundary (sample-axis insertion, frame
-        construction) lives in the manager, never here.
+        Args:
+            sequence_number (int): Offset of the origin after the end of the
+                training window.
+            target (str): Target to predict.
+
+        Returns:
+            xr.DataArray: The sequence's predictions over all steps,
+            concatenated along the time dimension.
         """
         feature_month = self._train_end + sequence_number
         X = self._df_processed.xs(feature_month, level=self._time, drop_level=False)[
@@ -315,14 +358,25 @@ class SkStepshifterModel(BaseEstimator):
     def predict(
         self, run_type: str, eval_type: str = 'standard'
     ) -> dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]:
-        """Predictions as per-target DataArrays.
+        """Generate predictions for all targets.
 
-        Evaluation runs return ``{target: [sequence_0, …, sequence_12]}``
-        — one DataArray per rolling-origin sequence per target.
-        Forecasting returns ``{target: DataArray}`` — the sequence-0
-        diagonal over all steps. The shapes mirror the platform's
-        prediction-frame contract one-to-one; the manager converts at
-        the views-frames boundary.
+        The output structure matches the platform's prediction-frame
+        contract, so the manager can convert it directly.
+
+        Args:
+            run_type (str): ``"forecasting"`` for a single forecast from the
+                end of the training window; any other run type evaluates over
+                all rolling origins.
+            eval_type (str): Evaluation scheme; only ``"standard"`` is
+                supported.
+
+        Returns:
+            dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]: For
+            forecasting, one array per target. For evaluation, a list of arrays
+            per target, one per rolling origin.
+
+        Raises:
+            ValueError: If ``eval_type`` is not ``"standard"``.
         """
         check_is_fitted(self, 'is_fitted_')
 
@@ -344,7 +398,8 @@ class SkStepshifterModel(BaseEstimator):
             }
         return {target: self._predict_sequence(0, target) for target in self.targets}
 
-    def save(self, path: str):
+    def save(self, path: str) -> None:
+        """Save the fitted model as a pickle file."""
         try:
             with open(path, 'wb') as file:
                 pickle.dump(self, file)
@@ -354,7 +409,9 @@ class SkStepshifterModel(BaseEstimator):
             raise
 
     @property
-    def models(self):
+    def models(self) -> list | dict[str, list]:
+        """The fitted estimators, as a list over steps for a single target
+        or a dict of such lists per target."""
         if len(self._target_names) == 1:
             return list(self._models_by_target[self._targets].values())
         return {
@@ -363,13 +420,16 @@ class SkStepshifterModel(BaseEstimator):
         }
 
     @property
-    def steps(self):
+    def steps(self) -> list[int]:
+        """The configured forecast steps."""
         return self._steps
 
     @property
-    def targets(self):
+    def targets(self) -> list[str]:
+        """The configured target names."""
         return self._target_names
 
     @property
-    def config(self):
+    def config(self) -> dict:
+        """The merged model config."""
         return self._config

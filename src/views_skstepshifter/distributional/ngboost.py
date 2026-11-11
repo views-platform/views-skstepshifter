@@ -1,7 +1,4 @@
-"""
-Wrapper for NGBRegressor from the ngboost package (https://github.com/stanfordmlgroup/ngboost) to make it compatible
-with our architecture.
-"""
+"""Scikit-learn compatible wrapper for NGBoost's ``NGBRegressor``."""
 
 import warnings
 from typing import Literal
@@ -15,11 +12,23 @@ from sklearn.tree import DecisionTreeRegressor
 
 
 class NGBRegressorWrapper(BaseEstimator):
-    """
-    Simple sklearn estimator wrapping the NGBRegressor to allows us to treat the DecisionTreeRegressor kwargs as
-    hyperparameters during model tuning with our existing architecture.
+    """Scikit-learn compatible NGBoost regressor with configurable base-learner settings.
 
-    'base_' variables are kwargs of the base estimator, all others are simply the kwargs of the underlying NGBRegressor.
+    NGBoost expects its base learner as an estimator object, which cannot
+    be set from a config or a sweep. This wrapper exposes the settings of
+    the base decision tree as ``base_*`` parameters and builds the tree in
+    ``fit``. All other parameters are passed to ``NGBRegressor``
+    unchanged. ``dist`` and ``score`` are given by name: ``"LogNormal"``,
+    ``"Normal"`` or ``"Exponential"``, and ``"CRPScore"`` or
+    ``"LogScore"``.
+
+    The default ``LogNormal`` distribution cannot fit targets that contain
+    zeros. Use it as the regression stage of a hurdle model, or choose
+    another distribution.
+
+    Methods:
+        fit: Fit the NGBoost model.
+        predict: Sample from the predicted distribution of each row.
     """
 
     def __init__(
@@ -61,7 +70,15 @@ class NGBRegressorWrapper(BaseEstimator):
         self.early_stopping_rounds = early_stopping_rounds
 
     def fit(self, X, y) -> 'NGBRegressorWrapper':
-        """create base estimator based on base_ params and use that to create NGBRegressor"""
+        """Fit the NGBoost model.
+
+        Args:
+            X (array-like): Training features.
+            y (array-like): Training targets.
+
+        Returns:
+            NGBRegressorWrapper: The fitted estimator.
+        """
         base_estimator = DecisionTreeRegressor(
             criterion=self.base_criterion,
             splitter=self.base_splitter,  # type: ignore
@@ -94,15 +111,18 @@ class NGBRegressorWrapper(BaseEstimator):
         self.is_fitted_ = True
         return self
 
-    def predict(self, X, sample_size=1000):
-        """Draw ``sample_size`` values per row from the predicted distribution.
+    def predict(self, X, sample_size: int = 1000) -> np.ndarray:
+        """Sample from the predicted distribution of each row.
 
-        Sampling is seeded from the estimator's ``random_state`` (pinned
-        from the config's ``rng_seed`` by the models) with a fresh
-        generator per call — never numpy's global state.
+        Each call creates a new generator from ``random_state``, so the
+        same seed reproduces the same draws.
+
+        Args:
+            X (array-like): Rows to predict.
+            sample_size (int): Number of draws per row.
 
         Returns:
-            Rounded draws of shape ``(len(X), sample_size)``.
+            np.ndarray: Rounded draws of shape ``(len(X), sample_size)``.
         """
         check_is_fitted(self, 'is_fitted_')
         rng = np.random.default_rng(self.random_state)

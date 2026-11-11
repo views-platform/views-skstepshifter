@@ -1,15 +1,9 @@
-"""xarray <-> views-frames converters.
+"""Conversion between the models' xarray arrays and views-frames.
 
-The models' canonical internal form is xarray; views-frames is the
-platform boundary. The explicit sample axis (``S >= 1``, views-frames
-ADR-012) is a views-frames concern and is inserted HERE, never in the
-models: point arrays arrive as ``(month_id, level)`` and gain a
-length-1 sample axis; distributional arrays arrive with their draws
-axis and pass through as ``(N, S)``.
-
-Row order of the constructed frames is C-order over
-``(month_id, level)`` — the same order the models' retired
-stack-to-DataFrame path produced.
+The models work with xarray, while views-frames is the platform's
+exchange format. Frame-specific details, such as the sample axis that
+every PredictionFrame has, are handled here so the models do not need to
+know about them.
 """
 
 from __future__ import annotations
@@ -34,20 +28,24 @@ def prediction_frame_from_xarray(
     level: str,
     metadata: FrameMetadata | None = None,
 ) -> PredictionFrame:
-    """Convert a model output DataArray into a ``PredictionFrame``.
+    """Convert one model output array into a PredictionFrame.
+
+    Point predictions get a sample axis of length 1, and distributional
+    predictions keep their draws as samples.
 
     Args:
-        da: dims ``(time, entity)`` — point, the sample axis is
-            inserted as length 1 — or ``(time, entity, draws)`` with
-            ``S = len(draws)``. The first two dims are the time and
-            entity axes in order, as the model family constructs them.
-        level: the platform level key (``'cm'`` / ``'pgm'``).
-        metadata: typed provenance; ``FrameMetadata()`` when omitted.
+        da (xr.DataArray): Model output with dims (time, unit) or (time, unit,
+            draws).
+        level (str): Platform level key, e.g. ``"cm"`` or ``"pgm"``.
+        metadata (FrameMetadata | None): Provenance to attach; empty metadata
+            when omitted.
 
     Returns:
-        A ``PredictionFrame`` with ``values (N, S)`` float32, ``N`` in
-        C-order over ``(time, entity)``, and identifiers from the
-        DataArray's coordinates.
+        PredictionFrame: A PredictionFrame with one row per (time, unit) cell.
+
+    Raises:
+        ValueError: If the array's dims, values and coordinates do not
+            form a complete (time, unit) grid, or the level is unknown.
     """
     dims = da.dims
     if len(dims) not in (2, 3):
@@ -90,28 +88,25 @@ def xarray_from_feature_frame(
     ff: FeatureFrame,
     targets: list[str] | None = None,
 ) -> xr.Dataset:
-    """Convert a ``FeatureFrame`` into a panel Dataset.
+    """Convert an observed FeatureFrame into an xarray Dataset.
 
-    The inverse direction of :func:`prediction_frame_from_xarray`,
-    for the input side: identifiers become the time/entity coordinates
-    and every column (features and targets alike — the frame carries
-    targets among ``y_features``) becomes a ``(time, entity)`` data
-    var, float32.
-
-    Requires the full observation grid: the rows must cover every
-    ``(time, entity)`` combination exactly once (observed input frames
-    are ``S = 1`` and rectangular by construction; a ragged frame is a
-    data error, not something to fill silently).
+    This is the input-side counterpart of
+    :func:`prediction_frame_from_xarray`. Every column, features and
+    targets alike, becomes a (time, unit) variable. The frame must cover
+    the full (time, unit) grid; an incomplete frame is treated as a data
+    error rather than filled.
 
     Args:
-        ff: a frame with ``values (N, F, S=1)``.
-        targets: names that must be present among ``ff.feature_names``
-            — recorded in ``ds.attrs['targets']`` and validated loudly;
-            the caller separates them from features downstream.
+        ff (FeatureFrame): Observed frame with a single sample.
+        targets (list[str] | None): Columns that must be present; recorded in
+            ``ds.attrs["targets"]``.
 
     Returns:
-        An ``xr.Dataset`` with dims ``(month_id, <entity>, S=1)``
-        squeezed to ``(month_id, <entity>)`` per var.
+        xr.Dataset: A Dataset with one (month_id, unit) variable per column.
+
+    Raises:
+        ValueError: If the frame is not a complete single-sample grid, or
+            a target column is missing.
     """
     entity_column = ff.index.level.entity_column
     time = np.asarray(ff.identifiers['time'], dtype=np.int64)

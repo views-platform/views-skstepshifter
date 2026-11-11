@@ -1,31 +1,8 @@
-"""
-Python wrapper for Distributional Random Forests R implementation
-(https://github.com/lorismichel/drf). Modified version of the author's wrapper for
-(limited) compatibility with sklearn.
+"""Scikit-learn compatible wrapper for the R implementation of distributional random forests.
 
-Usage example:
-    from sklearn.datasets import make_regression
-    from sklearn.model_selection import train_test_split
-    import matplotlib.pyplot as plt
-
-    # generate data - simple linear regression
-    X, y = make_regression(n_samples=10000, n_features=1, noise=3, random_state=42)
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
-
-    # fit model
-    DRF = DistributionalRandomForestRegressor()
-    DRF.fit(X_train, y_train)
-    # mean gives point predictions, sample samples based on the weights (which is what we need
-    # for the competition)
-    # out is a dictionary in the case of multiple functionals, else a numpy array
-    out = DRF.predict(X_test, functional=['mean', 'sample'])
-
-    # visualize point predictions - blue is predictions, red real values
-    fig, ax = plt.subplots(1,1)
-    ax.scatter(X_test, y_test, s=.2, color='blue')
-    ax.scatter(X_test, out['mean'], s=.2, color='red')
-    plt.show()
-
+Adapted from the authors' Python wrapper (https://github.com/lorismichel/drf).
+The R package is called through rpy2. Importing this module installs the
+R ``drf`` package from CRAN if it is missing.
 """
 
 import logging
@@ -72,21 +49,33 @@ except Exception:  # noqa: BLE001 — deliberate: any import failure routes into
     drf_r_package = packages.importr('drf')
 
 
-def w_cov(x, y, w):
+def w_cov(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
+    """Compute the weighted covariance of ``x`` and ``y``."""
     mx = np.average(x, weights=w)
     my = np.average(y, weights=w)
     return np.average((x - mx) * (y - my), weights=w)
 
 
-def w_quantile(values, quantiles, sample_weight=None, values_sorted=False):
-    """Very close to numpy.percentile, but supports weights.
-    NOTE: quantiles should be in [0, 1]!
-    :param values: numpy.array with data
-    :param quantiles: array-like with many quantiles needed
-    :param sample_weight: array-like of the same length as `array`
-    :param values_sorted: bool, if True, then will avoid sorting of
-        initial array
-    :return: numpy.array with computed quantiles.
+def w_quantile(
+    values: np.ndarray,
+    quantiles: np.ndarray,
+    sample_weight: np.ndarray | None = None,
+    values_sorted: bool = False,
+) -> np.ndarray:
+    """Compute weighted quantiles of a set of values.
+
+    Interpolates between values in the same way as ``numpy.percentile``.
+
+
+    Args:
+        values (np.ndarray): Data values.
+        quantiles (np.ndarray): Quantile levels in [0, 1].
+        sample_weight (np.ndarray | None): Weight per value; equal weights when
+            omitted.
+        values_sorted (bool): Whether ``values`` is already sorted.
+
+    Returns:
+        np.ndarray: The value at each requested quantile level.
     """
     values = np.array(values)
     quantiles = np.array(quantiles)
@@ -106,12 +95,23 @@ def w_quantile(values, quantiles, sample_weight=None, values_sorted=False):
 
 
 class DistributionalRandomForestRegressor(BaseEstimator):
-    """
-    Sklearn-compatible wrapper for R implementation of Distributional Random Forests
-    (https://jmlr.org/papers/v23/21-0585.html), adapted from https://github.com/lorismichel/drf.
+    """Scikit-learn compatible wrapper for the R distributional random forest (Ćevid et al., 2022).
 
-    See the R documentation (https://cran.r-project.org/web/packages/drf/drf.pdf) for more
-    information on the hyperparameters and functionals.
+    The forest assigns each training observation a weight that reflects
+    how similar it is to a new row. Predictions are statistics of the
+    weighted training targets, such as the mean, quantiles or a weighted
+    sample. The parameters match the arguments of the R function, which
+    are described in the R documentation
+    (https://cran.r-project.org/web/packages/drf/drf.pdf).
+    ``random_state`` is passed to R as ``seed`` and also seeds sampling.
+
+    Methods:
+        fit: Fit the distributional random forest.
+        predict: Predict conditional statistics of the target for new rows.
+        info: Print the R summary of the fitted forest.
+        variable_importance: Return the forest's variable importance,
+            computing it if needed.
+        _more_tags: Declare multi-output support to scikit-learn.
     """
 
     # not using the RegressorMixin since the Multioutput functionality and the different output
@@ -141,7 +141,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         compute_variable_importance=False,
         # this is called "seed" in the R function and replaced during fit
         random_state=None,
-    ):  # ok
+    ):
         self.num_trees = num_trees
         self.splitting_rule = splitting_rule
         self.num_features = num_features
@@ -164,10 +164,20 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             random_state  # replacing "seed" with "random_state" here to be sklearn compatible
         )
 
-    def _more_tags(self):
+    def _more_tags(self) -> dict:
+        """Declare multi-output support to scikit-learn."""
         return {'multioutput': True, 'requires_y': True}
 
-    def fit(self, X, y):
+    def fit(self, X, y) -> 'DistributionalRandomForestRegressor':
+        """Fit the distributional random forest.
+
+        Args:
+            X (array-like): Training features.
+            y (array-like): One or more training targets.
+
+        Returns:
+            DistributionalRandomForestRegressor: The fitted estimator.
+        """
         # checks
         X, y = validate_data(self, X, y, multi_output=True)
         if len(y.shape) == 1:  # save target dims as attribut
@@ -194,10 +204,12 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         self.is_fitted_ = True
         return self
 
-    def info(self):  # ok
+    def info(self) -> None:
+        """Print the R summary of the fitted forest."""
         drf_r_package.print_drf(self.r_fit_object)
 
-    def variable_importance(self):  # ok
+    def variable_importance(self):
+        """Return the forest's variable importance, computing it if needed."""
         ro.r('sink("/dev/null")')
         with localconverter(_CONVERTER):
             if self.r_fit_object.variable_importance is None:
@@ -214,51 +226,33 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         transformation: Callable | None = None,
         **predict_kwargs,
     ):
-        """
-        Default return are simply the weights, keeping with the R implementation.
+        """Predict conditional statistics of the target for new rows.
+
+        All statistics are computed from the forest's weights over the
+        training targets. By default the weights themselves are returned,
+        as in the R implementation.
 
         Args:
-            X: array-like of shape(N, self.n_features_in_)
-                New data to predict unknown ys from
-            functional (str | list[str], optional):
-                Multiple statistical functionals can be calculated by specifying the
-                "functional" parameter:
-                - "weights" : the underlying weights for the functionals calculated from X (default)
-                - "mean" : conditional mean
-                - "sd" : conditional standard deviation
-                - "cov" : conditional covariance
-                - "cor" : conditional correlation
-                - "quantile" : conditional quantiles
-                - "sample" : conditional weighted sample
-            transformation (Callable | None, optional): Transformation to be applied to the
-                training y before using it to calculate statistical functionals (not fully
-                tested). If no function is supplied, no transformation is performed.
-            **predict_kwargs:
-                Two further kwargs are required to calculate specific functionals:
-                "quantiles" : array-like[float],
-                    quantiles to calculate for "quantile" functional
-                "n_samples" : int
-                    number of samples for "sample" functional
+            X (array-like): Rows to predict.
+            functional (str | list[str]): One or more of ``"weights"``,
+                ``"mean"``, ``"sd"``, ``"cov"``, ``"cor"``, ``"quantile"`` and
+                ``"sample"``.
+            transformation (Callable | None): Function applied to the training
+                targets before the functionals are computed; not fully tested.
+            **predict_kwargs: ``quantiles`` (list of levels) for
+                ``"quantile"``, ``n_samples`` (int) for ``"sample"``.
 
         Returns:
-            A single array if type(functional) is str, else a dictionary with the "functional"
-            list as keys and the output arrays as values.
-
+            np.ndarray | dict[str, np.ndarray]: One array for a single
+            functional, otherwise a dict mapping each functional to its array.
         """
 
         def get_weights(weights, y, **kwargs):
-            """
-            simply the weights calculated for X_test
-            Returns array with shape (len(X_test), len(y_train))
-            """
+            """Return the forest weights, shape (len(X), len(y_train))."""
             return weights
 
         def get_mean(weights, y, **kwargs):
-            """
-            conditional mean - mean prediction based on weights calculated from test X and
-            multiplied with the training ys
-            Returns array with shape (len(X_test), y dims)
-            """
+            """Return the weighted mean of the training targets, shape (len(X), y dims)."""
             mean = np.zeros((X.shape[0], y.shape[1]))
             y = pd.DataFrame(y)
 
@@ -267,10 +261,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             return mean
 
         def get_sd(weights, y, **kwargs):
-            """
-            conditional standard deviation for predictions
-            Returns array with shape (len(X_test), y dims)
-            """
+            """Return the weighted standard deviation, shape (len(X), y dims)."""
             sd = np.zeros((X.shape[0], y.shape[1]))
 
             for i in range(X.shape[0]):
@@ -279,10 +270,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             return sd
 
         def get_cov(weights, y, **kwargs):
-            """
-            conditional covariance
-            Returns array with shape (X_test.shape[0], y_train.shape[1], y_train.shape[1])
-            """
+            """Return the weighted covariance matrix, shape (len(X), y dims, y dims)."""
             cov = np.zeros((X.shape[0], y.shape[1], y.shape[1]))
 
             for i in range(X.shape[0]):
@@ -292,10 +280,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             return cov
 
         def get_cor(weights, y, **kwargs):
-            """
-            conditional correlation
-            Returns array with shape (X_test.shape[0], y_train.shape[1], y_train.shape[1])
-            """
+            """Return the weighted correlation matrix, shape (len(X), y dims, y dims)."""
             cor = np.zeros((X.shape[0], y.shape[1], y.shape[1]))
 
             for i in range(X.shape[0]):
@@ -309,10 +294,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             return cor
 
         def get_quantile(weights, y, **kwargs):
-            """
-            conditional quantiles of predictions
-            Returns array with shape (X_test.shape[0], y_train.shape[1], len(quantiles))
-            """
+            """Return weighted quantiles, shape (len(X), y dims, len(quantiles))."""
             if 'quantiles' in kwargs:
                 quantile_list = kwargs['quantiles']
                 assert type(quantile_list) is not str
@@ -324,7 +306,6 @@ class DistributionalRandomForestRegressor(BaseEstimator):
                     Warning,
                 )
                 quantile_list = [0.1, 0.5, 0.9]
-            # print(quantiles)
             quantile = np.zeros((X.shape[0], y.shape[1], len(quantile_list)))
 
             for i in range(X.shape[0]):
@@ -336,9 +317,9 @@ class DistributionalRandomForestRegressor(BaseEstimator):
             return quantile
 
         def get_sample(weights, y, **kwargs):
-            """
-            conditional quantiles of predictions
-            Returns array with shape (X_test.shape[0], y_train.shape[1], n_samples)
+            """Return training targets sampled by weight, shape (len(X), y dims, n_samples).
+
+            Each call creates a new generator from ``random_state``.
             """
             if 'n_samples' in kwargs:
                 n = kwargs['n_samples']
@@ -376,9 +357,6 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         with localconverter(_CONVERTER):
             X_r = ro.conversion.py2rpy(X)
             r_output = drf_r_package.predict_drf(self.r_fit_object, X_r)
-            # print(len(r_output))
-            # print(type(rpy2.robjects.conversion.ri2py(r_output[0])))
-            # print(type(r_output))
             weights = base_r_package.as_matrix(r_output[0])
             y_train = base_r_package.as_matrix(r_output[1])
 

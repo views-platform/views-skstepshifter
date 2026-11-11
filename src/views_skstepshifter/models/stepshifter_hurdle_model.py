@@ -14,13 +14,31 @@ logger = logging.getLogger(__name__)
 
 
 class SkStepshifterHurdleModel(SkStepshifterModel):
-    """Two-stage point hurdle: a probabilistic binary classifier for
-    P(target > 0) and a point regressor for E[y | y > 0], combined by
-    the direct product ``p * y_hat``.
+    """Two-stage point model that combines a classifier and a regressor.
 
-    This class owns the hurdle machinery shared with the distributional
-    hurdle: the classifier resolver and the two-stage ``_fit_by_step``.
-    ``_reg`` resolves through the point catalog inherited from the base.
+    Hurdle models handle zero-inflated counts in two stages. A classifier
+    estimates the probability ``p`` that a unit has any events, and a
+    regressor fit on the positive rows only estimates the count given that
+    it does. The forecast is ``p * y_hat``, rounded to an integer. The
+    two-stage fit and the classifier catalog are shared with the
+    distributional hurdle. ``fit``, ``predict`` and ``save`` are inherited
+    from ``SkStepshifterModel``.
+
+    Args:
+        config (dict): Merged model config, with ``model_clf``, ``model_reg``
+            and ``parameters`` split into ``clf`` and ``reg``.
+        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
+            ``test`` month ranges.
+
+    Methods:
+        _resolve_clf_model: Return the estimator class for a classifier
+            name.
+        _enforce_positive_count_predictions: Validate regression-stage
+            predictions and convert them to positive integer counts.
+        _fit_by_step: Fit the classifier and the regressor for each
+            forecast step of a target.
+        _predict_step: Predict one forecast step as the event probability
+            times the predicted count.
     """
 
     def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
@@ -31,11 +49,14 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
 
         self._clf = self._resolve_clf_model(self._config['model_clf'])
 
-    def _resolve_clf_model(self, func_name: str):
-        """Lookup table for supported classification models.
+    def _resolve_clf_model(self, func_name: str) -> type:
+        """Return the estimator class for a classifier name.
 
-        The imports are lazy per branch: a backend is only imported
-        when a config actually selects it, at fit time.
+        Backends are imported lazily, so only the selected one has to be
+        installed.
+
+        Raises:
+            ValueError: If the name is not a supported classifier.
         """
 
         match func_name:
@@ -70,13 +91,20 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
     def _enforce_positive_count_predictions(
         self, predictions: np.ndarray, *, target: str, step: int
     ) -> np.ndarray:
-        """Map positive-stage regressor output onto the support of
-        ``y | y > 0``: positive integers.
+        """Validate regression-stage predictions and convert them to positive integer counts.
 
-        Shared by both hurdles and applied to the regressor output
-        before the stages are combined. Runs the base count gate first
-        (nonfinite rejection, clip, ``np.rint``), then raises every value
-        to at least 1.
+        The regressor estimates the count given that a unit has events, so
+        its output is rounded and raised to at least 1. Zeros come only
+        from the classifier. Both hurdle variants apply this before
+        combining the two stages.
+
+        Args:
+            predictions (np.ndarray): Regressor predictions or draws.
+            target (str): Target name, for error messages.
+            step (int): Forecast step, for error messages.
+
+        Returns:
+            np.ndarray: The predictions as integers of at least 1.
         """
         # Hurdle convention: Hurdle regression stage always predicts positive counts,
         # zeros are merged in through the classifier in hurdle combination
@@ -84,6 +112,20 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         return np.maximum(counts, 1)
 
     def _fit_by_step(self, target: str) -> dict[int, Any]:
+        """Fit the classifier and the regressor for each forecast step of a target.
+
+        The classifier is fit on all training rows to predict ``y > 0``.
+        The regressor is fit on the positive rows only.
+
+        Args:
+            target (str): Target column to fit.
+
+        Returns:
+            dict[int, Any]: ``(classifier, regressor)`` pairs, keyed by step.
+
+        Raises:
+            ValueError: If a step has no positive training rows.
+        """
         hurdle_component_models = {}
         for step in tqdm(self._steps, desc=f'fits for {target}'):
             X_step, y_step = self._prepare_X_y_step(step, target)
@@ -110,23 +152,23 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         target: str,
         X: pd.DataFrame,
     ) -> xr.DataArray:
-        """Hurdle point prediction for one step: ``p * y_hat``.
-
-        Diagonal: the covariate snapshot at ``feature_month`` feeds both
-        stages; the output lands at ``feature_month + step`` — a scalar
-        per (month, level) coordinate, dims ``(month_id, level)``.
+        """Predict one forecast step as the event probability times the predicted count.
 
         Args:
-            step: the forecast horizon.
-            feature_month: the rolling-origin month the output lands
-                relative to (``feature_month + step``).
-            target: the target the output is named after.
-            X: the feature snapshot at the origin, extracted once per
-                sequence by ``_predict_sequence`` and shared by both
-                stages and every step.
+            step (int): Forecast step; the prediction lands at
+                ``feature_month + step``.
+            feature_month (int): Forecast origin, the month the features are
+                taken from.
+            target (str): Target to predict.
+            X (pd.DataFrame): Features at the forecast origin, one row per
+                unit.
 
         Returns:
-            An ``xr.DataArray`` named ``pred_<target>``.
+            xr.DataArray: Point predictions named ``pred_<target>``, with dims
+            (month, unit).
+
+        Raises:
+            ValueError: If the stages return an unexpected shape.
         """
         output_month = feature_month + step
 

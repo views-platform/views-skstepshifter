@@ -1,35 +1,13 @@
-"""Config contract for views-skstepshifter models, as pydantic schemas.
+"""Configuration validation for views-skstepshifter models.
 
-The four variants each declare a schema here:
+Each model variant has a pydantic schema. Together they define what a
+views-skstepshifter config must contain: the supported estimator names,
+the valid combinations of hurdle stages, and the settings each variant
+requires. Platform keys owned by views-pipeline-core are not checked
+here.
 
-- :class:`PointRegressorConfig` — the point single-stage variant,
-  whose ``algorithm`` value is itself the point regressor name;
-- :class:`DistributionalRegressorConfig` — the distributional
-  single-stage variant, whose ``algorithm`` value is itself the
-  distributional regressor name (mirroring the model resolvers'
-  catalog, ``DISTRIBUTIONAL_PREDICTION_WRAPPERS`` keys — extend both together);
-- :class:`PointHurdleConfig` — the point Hurdle variant, which
-  additionally declares its stage estimators (``model_clf`` /
-  ``model_reg``);
-- :class:`DistributionalHurdleConfig` — the distributional Hurdle
-  variant, which adds ``hurdle_strategy`` and ``pred_samples`` on top.
-
-Every variant requires ``rng_seed``: the base model class seeds both
-its own generator and estimator ``random_state`` pins from it.
-Estimator-name validity and point/distributional compatibility are
-enforced here; model resolvers remain the construction-time backstop.
-
-``validate_config`` extracts the schema's keys from the merged config
-dict and validates through the selected schema. Every other key in
-the merged config — the platform-mandatory surface (``name``,
-``level``, ``creator``, ``steps``, ``algorithm`` presence,
-``time_steps``, ``prediction_format``, ``rolling_origin_stride``,
-targets/metrics, maturity), and machinery-injected keys such as
-``sweep`` and ``run_type`` — is neither added nor owned by this
-package and is deliberately not validated here.
-
-Importable statically (e.g. from a views-models config check) or at
-training time from the manager, on the same merged config dict.
+The estimator catalogs below must stay in step with the models' resolvers
+and with ``DISTRIBUTIONAL_PREDICTION_WRAPPERS``; extend them together.
 """
 
 from __future__ import annotations
@@ -77,15 +55,14 @@ CLASSIFIERS = frozenset(get_args(ClassifierName))
 
 
 class ConfigContractError(ValueError):
-    """A merged model config violates the views-skstepshifter contract."""
+    """Raised when a merged model config violates the views-skstepshifter contract."""
 
 
 def _reject_bool(value: Any, name: str) -> Any:
-    """Reject bools masquerading as ints/floats before pydantic coerces them.
+    """Reject a bool for a numeric field, which pydantic would accept as 1 or 0.
 
-    Pydantic's lax mode accepts ``True`` as ``1``/``1.0`` — silently,
-    before ordinary validators run — so every numeric field check that
-    must not take a bool runs through this ``mode="before"`` helper.
+    Raises:
+        ValueError: If ``value`` is a bool.
     """
     if isinstance(value, bool):
         # ValueError, not TypeError: pydantic only wraps ValueError into a
@@ -96,8 +73,11 @@ def _reject_bool(value: Any, name: str) -> Any:
 
 
 def _ensure_stage_kwargs(parameters: Mapping[str, Any]) -> None:
-    """Hurdle contract: ``parameters`` carries exactly the ``clf`` and
-    ``reg`` stage-kwargs mappings, nothing else."""
+    """Check that hurdle ``parameters`` hold exactly a ``clf`` and a ``reg`` mapping.
+
+    Raises:
+        ValueError: If other keys are present or a stage is not a mapping.
+    """
     expected = {'clf', 'reg'}
     keys = set(parameters)
     if keys != expected:
@@ -115,7 +95,11 @@ def _ensure_stage_kwargs(parameters: Mapping[str, Any]) -> None:
 
 
 class _StepshifterConfigBase(BaseModel):
-    """Fields every variant reads."""
+    """Configuration fields shared by all model variants.
+
+    Methods:
+        _rng_seed_not_bool: Reject a bool ``rng_seed``.
+    """
 
     model_config = ConfigDict(extra='ignore')
 
@@ -126,18 +110,27 @@ class _StepshifterConfigBase(BaseModel):
     @field_validator('rng_seed', mode='before')
     @classmethod
     def _rng_seed_not_bool(cls, value: int) -> int:
+        """Reject a bool ``rng_seed``."""
         return _reject_bool(value, 'rng_seed')
 
 
 class PointRegressorConfig(_StepshifterConfigBase):
-    """Point single-stage variant: ``algorithm`` selects the point regressor."""
+    """Configuration schema for single-stage point models.
+
+    ``algorithm`` names the point regressor.
+    """
 
     algorithm: PointRegressorName
 
 
 class DistributionalRegressorConfig(_StepshifterConfigBase):
-    """Distributional single-stage variant: ``algorithm`` selects the
-    distributional regressor."""
+    """Configuration schema for single-stage distributional models.
+
+    ``algorithm`` names the distributional regressor.
+
+    Methods:
+        _pred_samples_not_bool: Reject a bool ``pred_samples``.
+    """
 
     algorithm: DistributionalRegressorName
     pred_samples: int = Field(ge=1)
@@ -145,11 +138,17 @@ class DistributionalRegressorConfig(_StepshifterConfigBase):
     @field_validator('pred_samples', mode='before')
     @classmethod
     def _pred_samples_not_bool(cls, value: int) -> int:
+        """Reject a bool ``pred_samples``."""
         return _reject_bool(value, 'pred_samples')
 
 
 class PointHurdleConfig(_StepshifterConfigBase):
-    """Point Hurdle variant: the stage estimators."""
+    """Configuration schema for point hurdle models.
+
+    Methods:
+        _parameters_hold_stage_kwargs: Require ``parameters`` to hold the
+            ``clf`` and ``reg`` stage settings.
+    """
 
     algorithm: Literal['SkStepshifterHurdleModel']
     model_clf: ClassifierName
@@ -157,13 +156,18 @@ class PointHurdleConfig(_StepshifterConfigBase):
 
     @model_validator(mode='after')
     def _parameters_hold_stage_kwargs(self) -> Self:
+        """Require ``parameters`` to hold the ``clf`` and ``reg`` stage settings."""
         _ensure_stage_kwargs(self.parameters)
         return self
 
 
 class DistributionalHurdleConfig(DistributionalRegressorConfig):
-    """Distributional Hurdle variant: stage estimators, the combination
-    settings, and draw-valued output."""
+    """Configuration schema for distributional hurdle models.
+
+    Methods:
+        _parameters_hold_stage_kwargs: Require ``parameters`` to hold the
+            ``clf`` and ``reg`` stage settings.
+    """
 
     algorithm: Literal['SkDistributionalHurdleModel']  # type: ignore[assignment]
     model_clf: ClassifierName
@@ -172,6 +176,7 @@ class DistributionalHurdleConfig(DistributionalRegressorConfig):
 
     @model_validator(mode='after')
     def _parameters_hold_stage_kwargs(self) -> Self:
+        """Require ``parameters`` to hold the ``clf`` and ``reg`` stage settings."""
         _ensure_stage_kwargs(self.parameters)
         return self
 
@@ -182,27 +187,27 @@ _VIOLATION = 'views-skstepshifter config contract violated:'
 
 
 def _fail(message: str) -> None:
+    """Log a contract violation and raise ``ConfigContractError``."""
     logger.error(f'{_VIOLATION} {message}')
     raise ConfigContractError(f'{_VIOLATION} {message}')
 
 
 def validate_config(config: Mapping[str, Any]) -> None:
-    """Validate the views-skstepshifter portion of a merged model config.
+    """Validate the package-specific part of a merged model config.
 
-    Selects the schema on ``algorithm`` (the value the manager routes
-    on), extracts that schema's keys from ``config``, and validates the
-    extracted payload. Unknown keys in the merged config are ignored:
-    they belong to the platform surface, not this contract.
+    The schema is selected by ``algorithm``, the same value the manager
+    uses to choose the model class. Keys that the schema does not define
+    are ignored, because they belong to the platform. No values are
+    defaulted or coerced. The manager calls this before training, and it
+    can also be called directly, for example to check model configs in
+    views-models.
 
     Args:
-        config: the merged config dict as passed to the model
-            constructor (and as already audited by ``CoreConfigSniffer``
-            for the platform-mandatory keys).
+        config (Mapping[str, Any]): The merged model config.
 
     Raises:
-        ConfigContractError: on the first violation, with the
-            per-field pydantic diagnostics included. Nothing is
-            silently defaulted or coerced.
+        ConfigContractError: If the config violates the contract, with
+            every failing field listed.
     """
     algorithm = config.get('algorithm')
     if algorithm == _DISTRIBUTIONAL_HURDLE_ALGORITHM:

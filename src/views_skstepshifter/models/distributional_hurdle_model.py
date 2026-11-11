@@ -16,20 +16,30 @@ from views_skstepshifter.models.stepshifter_hurdle_model import (
 
 
 class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStepshifterModel):
-    """Two-stage distributional hurdle: a probabilistic binary
-    classifier for P(target > 0) and a natively distributional
-    positive-stage regressor, combined per the configured
-    ``hurdle_strategy``.
+    """Two-stage distributional model that combines a classifier with a distributional regressor.
 
-    The base order is load-bearing: the point hurdle comes first so its
-    two-stage ``_fit_by_step`` and ``_resolve_clf_model`` win over the
-    single-stage definitions up the other branch — reversed bases would
-    silently fit and predict a single-stage regressor. ``_reg``
-    resolves through the distributional catalog (the base ``__init__``
-    dispatches on the most-derived ``_resolve_reg_model`` override),
-    and ``_predict_step`` must stay overridden here: without it the
-    point hurdle's ``p * y_hat`` product would be inherited and the
-    draws silently discarded.
+    The classifier estimates the probability ``p`` that a unit has any
+    events. A distributional regressor fit on the positive rows provides
+    draws of the count, and ``hurdle_strategy`` determines how ``p`` sets
+    some of those draws to zero.
+
+    The order of the base classes matters. The point hurdle comes first,
+    so its two-stage fit and classifier catalog take precedence, while the
+    regressor catalog resolves to the distributional one. ``_predict_step``
+    must be overridden here; otherwise the point hurdle's product would
+    replace the draws.
+
+    Args:
+        config (dict): Merged model config, including ``hurdle_strategy`` and
+            ``pred_samples``.
+        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
+            ``test`` month ranges.
+
+    Methods:
+        _predict_step: Predict one forecast step by combining classifier
+            probabilities with regression draws.
+        _hurdle_combination: Set regression draws to zero according to
+            each unit's event probability.
     """
 
     def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
@@ -43,26 +53,24 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         target: str,
         X: pd.DataFrame,
     ) -> xr.DataArray:
-        """Hurdle draw prediction for one step: probabilities paired with draws.
-
-        Diagonal: the covariate snapshot at ``feature_month`` feeds both
-        stages; the output lands at ``feature_month + step`` — the
-        binary stage's event probabilities, dims ``(month_id, level)``,
-        combined with the positive stage's ``pred_samples`` draws,
-        dims ``(month_id, level, draws)``.
+        """Predict one forecast step by combining classifier probabilities with regression draws.
 
         Args:
-            step: the forecast horizon.
-            feature_month: the rolling-origin month the output lands
-                relative to (``feature_month + step``).
-            target: the target the output is named after.
-            X: the feature snapshot at the origin, extracted once per
-                sequence by ``_predict_sequence`` and shared by both
-                stages and every step.
+            step (int): Forecast step; the prediction lands at
+                ``feature_month + step``.
+            feature_month (int): Forecast origin, the month the features are
+                taken from.
+            target (str): Target to predict.
+            X (pd.DataFrame): Features at the forecast origin, one row per
+                unit.
 
         Returns:
-            An ``xr.DataArray`` named ``pred_<target>`` — the combined
-            draws per (month, level, draws) coordinate.
+            xr.DataArray: Combined draws named ``pred_<target>``, with dims
+            (month, unit, draws).
+
+        Raises:
+            ValueError: If the classifier returns non-finite probabilities
+                or the regressor's draws have an unexpected shape.
         """
         output_month = feature_month + step
 
@@ -115,44 +123,30 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         pred_binary: xr.DataArray,
         pred_positive: xr.DataArray,
     ) -> xr.DataArray:
-        """Combine the binary and positive stages into the step output.
+        """Set regression draws to zero according to each unit's event probability.
 
-        ``xr.apply_ufunc`` maps the per-unit hurdle combination over the
-        (month, unit) coordinates with ``draws`` as the core dimension:
-        one scalar event probability per coordinate, paired with the
-        unit's distributional draw vector. Strategy dispatch on the
-        configured ``hurdle_strategy``:
-
-        - ``"probabilistic"``: each regression draw survives with
-          probability ``p`` (uniform draw > ``p`` zeroes it) — ``p`` sets
-          the zero share in expectation.
-        - ``"shares"``: a fixed share of ``round(p * n_draws)`` draws is
-          kept (sampled without replacement), the rest zeroed.
-
-        Each unit's result is cast to int and clipped to ``[0, None)``.
-
-        This class controls the whole xarray workflow — both stage arrays
-        are assembled by ``_predict_step`` from one shared feature
-        snapshot, so their (month, unit) coordinates are identical by
-        construction; ``apply_ufunc`` matches by dimension name, so no
-        transpose or positional pairing is needed. The per-draw sample
-        count is already checked at the estimator boundary in
-        ``_predict_step``.
+        With ``"probabilistic"``, each draw is kept with probability ``p``
+        and set to zero otherwise, so ``p`` determines the expected share
+        of zeros. With ``"shares"``, exactly ``round(p * n_draws)`` draws
+        are kept, chosen at random, and the rest are zeros. The strategy is
+        validated by the config gate. Random choices use the model's
+        generator, seeded from ``rng_seed``.
 
         Args:
-            pred_binary: the binary stage — event probabilities,
-                dims (month_id, level).
-            pred_positive: the positive stage draws,
-                dims (month_id, level, draws).
+            pred_binary (xr.DataArray): Event probabilities, dims (month,
+                unit).
+            pred_positive (xr.DataArray): Regression draws, dims (month, unit,
+                draws).
 
         Returns:
-            An ``xr.DataArray`` — the combined draws per (month_id,
-            level, draws) coordinate, integers clipped to ``[0, None)``.
+            xr.DataArray: The combined integer draws, dims (month, unit,
+            draws).
         """
         strategy = self._hurdle_strategy
         rng = self.rng
 
         def hurdle_draws(p: float, draws: np.ndarray) -> np.ndarray:
+            """Apply the hurdle strategy to one unit's draws."""
             p = float(np.clip(p, 0.0, 1.0))
             sample_size = len(draws)
             if strategy == 'probabilistic':

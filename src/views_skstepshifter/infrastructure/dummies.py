@@ -1,22 +1,8 @@
-"""Feature-blind hurdle-stage estimators for stage-focused hyperparameter sweeps.
+"""Dummy estimators that ignore the features and predict from the training targets.
 
-A DshurfModel sweep normally searches the joint clf/reg space. Pinning one
-stage to a dummy estimator here narrows the sweep to the other stage: the
-dummy contributes no hyperparameters, no covariates, and (per step-fit) a
-constant signal, so trial-to-trial metric differences are attributable to
-the real stage alone.
-
-The dummies double as baselines: dummy clf + real reg is the "reg-only"
-model, real clf + dummy reg is the climatology-magnitude model, and both
-dummies together form the null model.
-
-- ``PriorDummyClassifier``: sklearn ``DummyClassifier`` locked to
-  ``strategy="prior"`` — ``predict_proba(X)[:, 1]`` returns the training
-  base rate ``P(y > 0)`` for every row.
-- ``EmpiricalDummyRegressor``: stores the positive training values at fit
-  time; ``predict`` returns, per row, ``sample_size`` draws with
-  replacement from that empirical distribution (the best feature-blind
-  guess of the positive-magnitude distribution).
+They serve as baselines and allow fast end-to-end runs for debugging. In a
+hurdle model, using a dummy for one stage means a sweep's metric changes
+only with the settings of the other stage.
 """
 
 import numpy as np
@@ -26,13 +12,11 @@ from sklearn.utils.validation import check_is_fitted
 
 
 class PriorDummyClassifier(DummyClassifier):
-    """DummyClassifier locked to ``strategy="prior"``.
+    """Classifier that predicts the training share of positives for every row.
 
-    ``fit`` records the training class frequencies; ``predict_proba``
-    returns ``[1 - p, p]`` for every row, where ``p`` is the training
-    share of positive labels. Constructed with no arguments by the hurdle
-    pipelines (empty parameter dicts), hence the explicit no-arg
-    ``__init__`` that fixes the strategy.
+    This is a ``DummyClassifier`` with ``strategy="prior"`` fixed, so it
+    can be created from an empty parameter dict. Its methods are
+    inherited from ``DummyClassifier``.
     """
 
     def __init__(self):
@@ -40,27 +24,38 @@ class PriorDummyClassifier(DummyClassifier):
 
 
 class EmpiricalDummyRegressor(BaseEstimator):
-    """Feature-blind distributional regressor for the hurdle positive stage.
+    """Distributional regressor that resamples the training targets.
 
-    ``fit`` stores the positive training values; ``predict`` returns, for
-    each row, ``sample_size`` values drawn with replacement from that
-    empirical distribution — the "climatology" magnitude forecast.
+    Every row receives the same forecast, a sample drawn from the targets
+    the model was fit on. In a single-stage model these are all targets;
+    as a hurdle's regression stage they are the positive targets only.
 
-    Deterministic under the family's seeding contract: the base
-    ``_set_random_state`` sets ``random_state`` from the config-declared
-    ``rng_seed`` wherever the estimator accepts one, so two identically
-    seeded models produce identical draws. Unset (``None``), the
-    bootstrap is unseeded. Exposes no other hyperparameters (empty
-    parameter dicts are valid).
+    Args:
+        random_state (int | None): Seed for the resampling, set from
+            ``rng_seed`` by the models.
 
-    Note: requires at least one positive training value; the hurdle fit
-    loop guarantees this before the positive stage is fit.
+    Methods:
+        fit: Store the training targets.
+        predict: Draw ``sample_size`` training targets per row, with
+            replacement.
     """
 
-    def __init__(self, random_state=None):
+    def __init__(self, random_state: int | None = None):
         self.random_state = random_state
 
-    def fit(self, X, y):
+    def fit(self, X, y) -> 'EmpiricalDummyRegressor':
+        """Store the training targets.
+
+        Args:
+            X (array-like): Training features; ignored.
+            y (array-like): Training targets.
+
+        Returns:
+            EmpiricalDummyRegressor: The fitted estimator.
+
+        Raises:
+            ValueError: If ``y`` is empty.
+        """
         y = np.asarray(y, dtype=float)
         if y.size == 0:
             raise ValueError('EmpiricalDummyRegressor fit on an empty label set.')
@@ -68,8 +63,16 @@ class EmpiricalDummyRegressor(BaseEstimator):
         self.is_fitted_ = True
         return self
 
-    def predict(self, X, sample_size=1000):
-        """Bootstrap ``sample_size`` draws per row from the fitted values."""
+    def predict(self, X, sample_size: int = 1000) -> np.ndarray:
+        """Draw ``sample_size`` training targets per row, with replacement.
+
+        Args:
+            X (array-like): Rows to predict; only their number is used.
+            sample_size (int): Number of draws per row.
+
+        Returns:
+            np.ndarray: Draws of shape ``(len(X), sample_size)``.
+        """
         check_is_fitted(self, 'is_fitted_')
         n_rows = len(X)
         rng = np.random.default_rng(self.random_state)
@@ -77,5 +80,8 @@ class EmpiricalDummyRegressor(BaseEstimator):
 
 
 def dummy_predict(model: EmpiricalDummyRegressor, X, sample_size: int) -> np.ndarray:
-    """DISTRIBUTIONAL_PREDICTION_WRAPPERS adapter: (len(X), sample_size) bootstrap draws."""
+    """Return ``EmpiricalDummyRegressor`` predictions in the standard draw format.
+
+    Registered in ``DISTRIBUTIONAL_PREDICTION_WRAPPERS``.
+    """
     return model.predict(X, sample_size=sample_size)

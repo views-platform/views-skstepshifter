@@ -15,26 +15,40 @@ logger = logging.getLogger(__name__)
 
 
 class SkDistributionalStepshifterModel(SkStepshifterModel):
-    """Distributional stepshifter: draw-valued outputs from natively
-    distributional regressors.
+    """Stepshifter model that predicts a sample of draws for each unit and month.
 
-    Inherits the point machinery (fit, data preparation, ``predict``
-    scaffolding) and overrides the regressor catalog and the
-    per-step/sequence prediction to emit ``pred_samples`` draws per
-    cell instead of scalars.
+    It uses regressors that estimate a predictive distribution for each
+    row, so every forecast includes its uncertainty. Data preparation,
+    fitting and the prediction loop are inherited from
+    ``SkStepshifterModel``; only the estimator catalog and the per-step
+    prediction differ.
+
+    Args:
+        config (dict): Merged model config, including ``pred_samples``.
+        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
+            ``test`` month ranges.
+
+    Methods:
+        _resolve_reg_model: Return the estimator class for a
+            distributional regressor name.
+        _predict_step: Predict a sample of draws per unit for one forecast
+            step.
     """
 
-    def __init__(self, config, partitioner_dict):
+    def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
         super().__init__(config, partitioner_dict)
         self._pred_samples = config['pred_samples']
 
-    def _resolve_reg_model(self, func_name: str):
-        """
-        Lookup table for supported distributional regression models.
+    def _resolve_reg_model(self, func_name: str) -> type:
+        """Return the estimator class for a distributional regressor name.
 
-        The imports are lazy per branch (mirroring DISTRIBUTIONAL_PREDICTION_WRAPPERS' key
-        set): a backend module is only imported when a config actually
-        selects it.
+        The names match the keys of ``DISTRIBUTIONAL_PREDICTION_WRAPPERS``,
+        which provide the matching prediction functions. Backends are
+        imported lazily.
+
+        Raises:
+            ValueError: If the name is not a supported distributional
+                regressor.
         """
 
         match func_name:
@@ -77,24 +91,24 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         target: str,
         X: pd.DataFrame,
     ) -> xr.DataArray:
-        """Draw-valued prediction for one step.
-
-        Diagonal: the covariate snapshot at ``feature_month`` is the
-        feature matrix, and the output lands at
-        ``feature_month + step`` — ``pred_samples`` draws per (month,
-        level) coordinate, dims ``(month_id, level, draws)``.
+        """Predict a sample of draws per unit for one forecast step.
 
         Args:
-            step: the forecast horizon.
-            feature_month: the rolling-origin month the output lands
-                relative to (``feature_month + step``).
-            target: the target the output is named after.
-            X: the feature snapshot at the origin, extracted once per
-                sequence by ``_predict_sequence`` and shared by every
-                step.
+            step (int): Forecast step; the prediction lands at
+                ``feature_month + step``.
+            feature_month (int): Forecast origin, the month the features are
+                taken from.
+            target (str): Target to predict.
+            X (pd.DataFrame): Features at the forecast origin, one row per
+                unit.
 
         Returns:
-            An ``xr.DataArray`` named ``pred_<target>``.
+            xr.DataArray: ``pred_samples`` draws per unit, named
+            ``pred_<target>``, with dims (month, unit, draws).
+
+        Raises:
+            ValueError: If the prediction function returns an unexpected
+                shape.
         """
         output_month = feature_month + step
 

@@ -20,6 +20,40 @@ logger = logging.getLogger(__name__)
 
 
 class SkDistributionalManager(ForecastingModelManager):
+    """Pipeline manager for views-skstepshifter models.
+
+    Extends the views-pipeline-core manager with the package-specific
+    steps. It selects the model class from the config, rebuilds sweep
+    parameters into the shape the models expect, and converts model output
+    into PredictionFrames. The models themselves do not depend on the run
+    type or on whether a sweep is running.
+
+    Args:
+        model_path (ModelPathManager): Path manager of the model directory.
+        wandb_notifications (bool): Whether to send W&B notifications.
+        use_prediction_store (bool): Whether to use the prediction store.
+
+    Raises:
+        ValueError: If the config does not declare
+            ``prediction_format="prediction_frame"``.
+
+    Methods:
+        _prediction_frames: Convert model output into PredictionFrames with
+            run metadata.
+        _resolve_parameters: Rebuild sweep parameters into the shape the
+            model variant expects.
+        _get_model: Create the model variant selected by the config's
+            ``algorithm``.
+        _train_model_artifact: Validate the config, train the model, and
+            save it unless a sweep is running.
+        _evaluate_model_artifact: Load a saved model and generate
+            evaluation predictions.
+        _forecast_model_artifact: Load a saved model and generate a
+            forecast.
+        _evaluate_sweep: Generate evaluation predictions from a model
+            trained in a sweep run.
+    """
+
     def __init__(
         self,
         model_path: ModelPathManager,
@@ -41,15 +75,14 @@ class SkDistributionalManager(ForecastingModelManager):
         self._is_distributional = reg_name in DISTRIBUTIONAL_REGRESSORS
 
     def _prediction_frames(self, predictions: dict) -> dict:
-        """Convert the model's per-target output dict into the platform's
-        PredictionFrame contract shape: a list of frames per target for
-        evaluation (one per rolling-origin sequence), a single frame per
-        target for forecasting.
+        """Convert model output into PredictionFrames with run metadata.
 
-        The manager's only role at this boundary is provenance — the
-        FrameMetadata is stamped from the merged config, which the models
-        never see. Sample-axis insertion, identifiers, and construction
-        are the util's.
+        Args:
+            predictions (dict): The model's output: one array per target for
+                forecasting, a list of arrays per target for evaluation.
+
+        Returns:
+            dict: The same structure with PredictionFrames in place of arrays.
         """
         metadata = FrameMetadata(
             model=self.configs['name'],
@@ -74,20 +107,14 @@ class SkDistributionalManager(ForecastingModelManager):
             )
         return frames
 
-    def _resolve_parameters(self):
-        """Resolve ``config["parameters"]`` into the variant's uniform shape.
+    def _resolve_parameters(self) -> None:
+        """Rebuild sweep parameters into the shape the model variant expects.
 
-        Run-type (single vs sweep) and variant (hurdle vs single-stage)
-        both live here, never in the models: a model always receives a
-        ``parameters`` dict matching its variant — flat kwargs for the
-        single-stage variants, ``{"clf": ..., "reg": ...}`` for the
-        hurdles — regardless of how the run delivered the values.
-
-        Single runs carry the declared shape already (no-op). Sweeps
-        flatten onto the config (W&B cannot nest dicts): hurdle points
-        arrive as ``clf_*`` / ``reg_*``-prefixed keys, single-stage
-        points as ``reg_*``-prefixed keys, and this rebuilds the nested
-        or flat shape from the prefixes.
+        W&B sweeps cannot pass nested dicts, so sweep parameters arrive as
+        flat ``clf_*`` and ``reg_*`` keys. They are rebuilt into flat
+        keyword arguments for single-stage models, or ``clf`` and ``reg``
+        dicts for hurdle models. Single runs already have the right shape
+        and are left unchanged.
         """
         if not self.configs['sweep']:
             return
@@ -108,15 +135,15 @@ class SkDistributionalManager(ForecastingModelManager):
             resolved = reg
         self.configs = {**self.configs, 'parameters': resolved}
 
-    def _get_model(self, partitioner_dict: dict):
-        """
-        Get the model based on the algorithm specified in the config
+    def _get_model(self, partitioner_dict: dict) -> SkStepshifterModel:
+        """Create the model variant selected by the config's ``algorithm``.
 
         Args:
-            partitioner_dict: The dictionary of partitioners.
+            partitioner_dict (dict): The run's ``train`` and ``test`` month
+                ranges.
 
         Returns:
-            The model object based on the algorithm specified in the config
+            SkStepshifterModel: An unfitted model of the matching variant.
         """
         if self._is_hurdle:
             if self._is_distributional:
@@ -136,12 +163,15 @@ class SkDistributionalManager(ForecastingModelManager):
 
         return model
 
-    def _train_model_artifact(self):
-        """
-        Train the model and save it as an artifact if not a sweep.
+    def _train_model_artifact(self) -> SkStepshifterModel:
+        """Validate the config, train the model, and save it unless a sweep is running.
 
         Returns:
-            The trained model object
+            SkStepshifterModel: The fitted model.
+
+        Raises:
+            ConfigContractError: If the config violates the package's
+                contract.
         """
 
         validate_config(self.config)
@@ -164,16 +194,19 @@ class SkDistributionalManager(ForecastingModelManager):
     def _evaluate_model_artifact(
         self, eval_type: str, artifact_name: str
     ) -> dict[str, list[PredictionFrame]]:
-        """
-        Evaluate the model artifact based on the evaluation type and the artifact name.
+        """Load a saved model and generate evaluation predictions.
 
         Args:
-            eval_type: The evaluation type
-            artifact_name: The name of the artifact to evaluate
+            eval_type (str): Evaluation scheme.
+            artifact_name (str): Artifact to load; the latest one for the run
+                type when empty.
 
         Returns:
-            Per target, one PredictionFrame per rolling-origin sequence
-            (the ADR-042 prediction_frame contract).
+            dict[str, list[PredictionFrame]]: Per target, one PredictionFrame
+            per rolling origin.
+
+        Raises:
+            FileNotFoundError: If the artifact does not exist.
         """
         path_artifacts = self._model_path.artifacts
         run_type = self.configs['run_type']
@@ -205,14 +238,18 @@ class SkDistributionalManager(ForecastingModelManager):
         return self._prediction_frames(stepshift_model.predict(run_type, eval_type))
 
     def _forecast_model_artifact(self, artifact_name: str) -> dict[str, PredictionFrame]:
-        """
-        Forecast using the model artifact.
+        """Load a saved model and generate a forecast.
 
         Args:
-            artifact_name: The name of the artifact to use for forecasting
+            artifact_name (str): Artifact to load; the latest one for the run
+                type when empty.
 
         Returns:
-            One PredictionFrame per target over the full forecast horizon.
+            dict[str, PredictionFrame]: One PredictionFrame per target over all
+            forecast steps.
+
+        Raises:
+            FileNotFoundError: If the artifact does not exist.
         """
         path_artifacts = self._model_path.artifacts
         run_type = self.configs['run_type']
@@ -244,6 +281,7 @@ class SkDistributionalManager(ForecastingModelManager):
         return self._prediction_frames(stepshift_model.predict(run_type))
 
     def _evaluate_sweep(self, eval_type: str, model: Any) -> dict[str, list[PredictionFrame]]:
+        """Generate evaluation predictions from a model trained in a sweep run."""
         run_type = self.configs['run_type']
 
         return self._prediction_frames(model.predict(run_type, eval_type))

@@ -1,3 +1,13 @@
+"""Standardized prediction functions for the distributional regressors.
+
+The distributional backends produce draws in different ways and return
+them in different shapes. Each function here wraps one backend so that
+all of them can be called as ``wrapper(model, X, sample_size)`` and return
+an integer draw matrix of shape ``(len(X), sample_size)``. The models look
+up the wrapper for their regressor in
+``DISTRIBUTIONAL_PREDICTION_WRAPPERS``.
+"""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -18,47 +28,66 @@ if TYPE_CHECKING:
 
 
 def quantile_midpoints(sample_size: int) -> list[float]:
-    """Quantile levels for grid-based draws: the midpoints of ``sample_size``
-    equal-probability bins, ``(k + 0.5) / sample_size``.
+    """Return evenly spaced quantile levels for drawing from a quantile regressor.
 
-    Each draw stands for an equal share of the distribution, and the levels
-    stay off 0 and 1, where parametric tails (TabICL) give extreme values.
+    The levels are the midpoints of ``sample_size`` equal-probability bins,
+    so each draw represents the same share of the distribution and the
+    levels avoid 0 and 1, where parametric tails give extreme values.
+
+    Args:
+        sample_size (int): Number of draws.
+
+    Returns:
+        list[float]: The levels ``(k + 0.5) / sample_size`` for ``k = 0 …
+        sample_size - 1``.
     """
     return list((np.arange(sample_size) + 0.5) / sample_size)
 
 
 def qrf_predict(qrf: RandomForestQuantileRegressor, X, sample_size: int) -> np.ndarray:
-    """Wrapper function to ensure consistent prediction output of shape(len(X),
-    sample_size) for Quantile Random Forest."""
+    """Return quantile regression forest predictions in the standard draw format.
+
+    The draws are the forest's predicted quantiles at evenly spaced levels,
+    rounded to integers.
+    """
     quantiles = quantile_midpoints(sample_size)
     y_hat = qrf.predict(X, quantiles=quantiles, interpolation='linear').round(0)
     return y_hat
 
 
 def drf_predict(drf: DistributionalRandomForestRegressor, X, sample_size: int) -> np.ndarray:
-    """Wrapper function to ensure consistent prediction output of shape(len(X),
-    sample_size) for Distributional Random Forest."""
+    """Return distributional random forest predictions in the standard draw format.
+
+    The draws are training targets sampled according to the forest's
+    weights for each row.
+    """
     y_hat = drf.predict(X, functional='sample', n_samples=sample_size)
     y_hat = y_hat.squeeze()  # type: ignore
     return y_hat
 
 
 def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
-    """Wrapper function to ensure consistent prediction output of shape(len(X),
-    sample_size) for NGBoost."""
+    """Return NGBoost predictions in the standard draw format.
+
+    The draws are samples from the distribution NGBoost predicts for each
+    row.
+    """
     y_hat = ngb.predict(X, sample_size=sample_size)
     return y_hat
 
 
 def tabicl_predict(model: TabICLRegressor, X, sample_size: int) -> np.ndarray:
-    """Wrapper function to ensure consistent prediction output of shape(len(X),
-    sample_size) for TabICL via its quantile output type."""
+    """Return TabICL regressor predictions in the standard draw format.
+
+    The draws are TabICL's predicted quantiles at evenly spaced levels,
+    rounded to integers.
+    """
     alphas = quantile_midpoints(sample_size)
     y_hat = np.asarray(model.predict(X, output_type='quantiles', alphas=alphas)).round(0)
     return y_hat
 
 
-# unify predict signature across different distributional regressors
+# Keyed by the config's regressor names, which must match the models' resolvers.
 DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'NGBoostRegressor': ngb_predict,
     'RandomForestQuantileRegressor': qrf_predict,
