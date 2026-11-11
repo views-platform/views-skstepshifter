@@ -410,15 +410,6 @@ def test_nonstandard_eval_type_is_rejected(panel, partitions):
         model.predict('calibration', eval_type='complete')
 
 
-def test_unknown_hurdle_strategy_fails_at_predict_time(panel, partitions):
-    """RED: an unknown strategy is the last-line defense behind the
-    config gate — direct construction bypasses validation, and the
-    combination itself must fail loudly at predict time."""
-    model = fit_model('dist_hurdle', panel, partitions, hurdle_strategy='banana')
-    with pytest.raises(ValueError, match='hurdle_strategy'):
-        model.predict('forecasting')
-
-
 def test_no_positive_observations_fails_loudly(panel, partitions):
     """RED: a training window without a single positive target leaves
     the positive stage unfit-able — the fit fails loudly instead of

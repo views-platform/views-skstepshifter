@@ -123,23 +123,3 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             },
             name=f'pred_{target}',
         )
-
-    def _predict_sequence(
-        self,
-        sequence_number,
-        target: str,
-    ) -> xr.DataArray:
-        """One rolling-origin sequence as a native DataArray.
-
-        The concatenated result is the model's canonical output: dims
-        ``(month_id, level, draws)`` with ``pred_samples`` draws per
-        (month, unit) cell. The views-frames boundary lives in the
-        manager, never here.
-        """
-        feature_month = self._train_end + sequence_number
-        X = self._df_processed.xs(feature_month, level=self._time, drop_level=False)[
-            self._independent_variables
-        ]
-
-        preds_by_step = [self._predict_step(step, feature_month, target, X) for step in self._steps]
-        return xr.concat(preds_by_step, dim=self._time)

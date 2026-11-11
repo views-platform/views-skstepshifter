@@ -83,6 +83,13 @@ def test_hurdle_estimators_must_match_the_declared_variant(variant, override, fi
         validate_config({**VALID[variant], **override})
 
 
+def test_unknown_hurdle_strategy_is_rejected():
+    """RED: the config gate is the only check on ``hurdle_strategy``; an
+    unknown strategy must fail there, naming the field."""
+    with pytest.raises(ConfigContractError, match='hurdle_strategy'):
+        validate_config({**VALID['dist_hurdle'], 'hurdle_strategy': 'banana'})
+
+
 @pytest.mark.parametrize(
     'field, bad_value, message',
     [

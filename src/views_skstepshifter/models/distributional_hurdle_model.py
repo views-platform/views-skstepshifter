@@ -152,12 +152,6 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         strategy = self._hurdle_strategy
         rng = self.rng
 
-        HURDLE_STRATEGIES = {'probabilistic', 'shares'}
-        if strategy not in HURDLE_STRATEGIES:
-            raise ValueError(
-                f"Unknown hurdle_strategy '{strategy}'. Available: {HURDLE_STRATEGIES}"
-            )
-
         def hurdle_draws(p: float, draws: np.ndarray) -> np.ndarray:
             p = float(np.clip(p, 0.0, 1.0))
             sample_size = len(draws)

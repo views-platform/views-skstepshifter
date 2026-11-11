@@ -31,7 +31,7 @@ class SkDistributionalManager(ForecastingModelManager):
             raise ValueError(
                 'views-skstepshifter models emit prediction_frames only — set '
                 'prediction_format="prediction_frame" (and skip_predictions_delivery) '
-                'in config_meta.py; the DataFrame output convention was dropped.'
+                'in config_meta.py.'
             )
         self._is_hurdle = self.configs['algorithm'] in {
             'SkStepshifterHurdleModel',

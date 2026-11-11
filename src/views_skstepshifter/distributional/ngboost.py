@@ -60,7 +60,7 @@ class NGBRegressorWrapper(BaseEstimator):
         self.validation_fraction = validation_fraction
         self.early_stopping_rounds = early_stopping_rounds
 
-    def fit(self, X, y):
+    def fit(self, X, y) -> 'NGBRegressorWrapper':
         """create base estimator based on base_ params and use that to create NGBRegressor"""
         base_estimator = DecisionTreeRegressor(
             criterion=self.base_criterion,
@@ -92,6 +92,7 @@ class NGBRegressorWrapper(BaseEstimator):
             warnings.simplefilter('ignore', RuntimeWarning)
             self.estimator_.fit(X, y)
         self.is_fitted_ = True
+        return self
 
     def predict(self, X, sample_size=1000):
         """Draw ``sample_size`` values per row from the predicted distribution.
