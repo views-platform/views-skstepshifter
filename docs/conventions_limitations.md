@@ -74,15 +74,41 @@ Configs are validated by the package's pydantic schemas before anything runs. Un
 names, mismatched hurdle stages, missing seeds and wrongly shaped `parameters` fail immediately.
 Keys the schemas do not define are ignored, not rejected.
 
-### Data preparation
+### Input data
 
-- Only units present in the last month of the panel are modelled. Months where such a unit is
-  missing are filled with zeros.
-- Missing feature values are median-imputed over the whole panel passed to `fit`, which includes
-  the months after the training window.
-- The step-`s` model pairs the target at month `t` with the features at month `t - s`. No other
-  lags are built.
+Input arrives either as a viewser DataFrame or as a views-frames FeatureFrame from the
+datafactory (a queryset descriptor with `data_format: "feature_frame"`). The manager turns both
+into one FeatureFrame and then into a (month, unit, feature) DataArray, which is all the models
+see.
+
+- **FeatureFrame input is used as delivered.** It is already a complete grid; nothing is
+  imputed or filtered.
+- **DataFrame input is prepared at the boundary,** before the models see it:
+  - Only units present in the last month of the panel are modelled.
+  - Missing feature values are filled with each feature's median over the training period only,
+    so months after the training window never shape the fill.
+  - Targets are never imputed. A missing target stays missing and never becomes a label.
+  - Unit-months absent from the input, such as those before a country existed, are added as
+    missing values. They have no made-up history and drop out of training.
 - Targets are not transformed: the models see raw counts and return raw counts.
+
+### Training data
+
+- `fit` receives only the months up to the end of the training window.
+- The step-`s` model pairs the target at month `t` with all features at month `t - s`, the targets
+  among them, so each target also enters as its own lagged value. No other lags are built.
+- Rows with a missing label or incomplete features are dropped (logged).
+- **Fit guardrails:** every step must leave at least 10,000 complete training rows, and in the
+  hurdles at least 1,000 positive rows. Otherwise the fit fails. The thresholds are set in the
+  code, not in the config.
+
+### Prediction input
+
+- **Features must match the training features,** in names and order. The estimators see plain
+  arrays, so a mismatch would score the wrong columns. `predict` refuses it.
+- **Every unit must have complete features at each forecast origin.** A missing value there means
+  the data preparation left a gap, so `predict` fails and names the units, rather than dropping
+  them or passing NaN to the estimator, which some estimators would silently predict from.
 
 ### Output format
 
@@ -106,3 +132,9 @@ evaluation type.
 - **TabICL downloads its checkpoint** from Hugging Face on first use and caches it. The
   checkpoint is chosen by the installed tabicl version, so a tabicl upgrade can change forecasts
   under the same seed. TabICL also brings in PyTorch.
+- **Artifacts carry no input data.** Evaluating or forecasting with a saved model reads the
+  current data cache. If the cache has been refreshed since training, the same artifact gives
+  different predictions; if its features have changed, `predict` refuses it.
+- **Datafactory fills are zeros.** The datafactory fills gaps in its sources with zeros, which
+  cannot be told apart from observed zeros in the FeatureFrame. Since FeatureFrame input is used
+  as delivered, the models treat them as observed.

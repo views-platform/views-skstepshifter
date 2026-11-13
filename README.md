@@ -39,7 +39,7 @@ Forecasts come in two kinds. **Point predictions** return a single expected valu
 
 ## 🌍 Role in the VIEWS Pipeline
 
-SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles. It depends on [views-pipeline-core](https://github.com/views-platform/views-pipeline-core) for the pipeline plumbing — data fetching and caching, partitions, and the manager machinery it builds on. Models are specified as ordinary model directories in [views-models](https://github.com/views-platform/views-models) and run through its CLI. SK-Stepshifter models emit their forecasts as [views-frames](https://github.com/views-platform) PredictionFrames.
+SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles. It depends on [views-pipeline-core](https://github.com/views-platform/views-pipeline-core) for the pipeline plumbing — data fetching and caching, partitions, and the manager machinery it builds on. Models are specified as ordinary model directories in [views-models](https://github.com/views-platform/views-models) and run through its CLI. SK-Stepshifter models work both with viewser querysets or views-datafractory input as dataframe or [views-frames](https://github.com/views-platform) FeatureFrames, and emit their forecasts as views-frames PredictionFrames.
 
 ---
 
@@ -185,20 +185,22 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 
 ## 🏗 Architecture
 
-**Manager.** `SkDistributionalManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, and converting model outputs into PredictionFrames.
+**Manager.** `SkDistributionalManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, loading and standardizing input data depending on the input format, saving and loading model artifacts, and converting model outputs into PredictionFrames.
 
-**Models.** A base class controls the basic workflow and signatures for all variants — algorithm selection, data processing, and the fit/predict logic. The other variants extend it:
+**Models.** A base class controls the basic workflow and signatures for all variants — algorithm selection and the fit/predict logic. The other variants extend it:
 
-- `SkStepshifterModel` — the base: panel preparation, horizon-aligned training data, one estimator per step and target.
+- `SkStepshifterModel` — the base: horizon-aligned training data, one estimator per step and target.
 - `SkDistributionalStepshifterModel` — adds the distributional regressors and the draw-valued output logic.
 - `SkStepshifterHurdleModel` — adds the classifier and the combined two-stage fit/predict.
 - `SkDistributionalHurdleModel` — adds the sample-based hurdle combination, drawing on both of the above.
 
+Models rely on xarray DataArrays for data selection to ensure better auditability; they do not handle files or views-frames formats.
+
 **Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, pred_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
 
-**Infrastructure.** Contains config validation plus utility functions such as the PredictionFrame conversion.
+**Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats.
 
-The conventions the package commits to (integer outputs, hurdle split, seeding, how draws may be used) and its known limitations are collected in [conventions and limitations](docs/conventions.md).
+The conventions the package commits to (integer outputs, hurdle split, seeding, how draws may be used, how input data is prepared) and its known limitations are collected in [conventions and limitations](docs/conventions_limitations.md).
 
 ---
 
@@ -212,8 +214,8 @@ views-skstepshifter/
 ├── pyproject.toml          # project metadata (PEP 621), built with uv_build
 ├── tests/                  # contract suite
 └── src/views_skstepshifter/
-    ├── distributional/     # sample-producing backends (NGBoost, quantile forest, DRF)
-    ├── infrastructure/     # config validation, output conversion, baseline dummies
+    ├── distributional/     # compatibility and output standardization wrappers for distributional models
+    ├── infrastructure/     # config validation, data conversion, baseline dummies
     ├── manager/            # the platform-facing manager
     └── models/             # the base class and the extending variants
 ```
