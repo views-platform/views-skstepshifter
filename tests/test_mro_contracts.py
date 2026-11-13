@@ -15,7 +15,7 @@ from views_skstepshifter.models.distributional_hurdle_model import SkDistributio
 from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
 from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 
-from .conftest import TARGET, make_config
+from .conftest import TARGET, make_config, train_window
 
 
 def test_base_order_is_load_bearing():
@@ -29,7 +29,7 @@ def test_base_order_is_load_bearing():
     )
 
 
-def test_distributional_hurdle_behaves_as_a_hurdle(panel, partitions):
+def test_distributional_hurdle_behaves_as_a_hurdle(da, partitions):
     """GREEN (behavioral MRO pin): the fitted per-step state is a
     (classifier, regressor) pair — the two-stage fit resolved through
     the point hurdle — while the classifier resolves through the
@@ -37,13 +37,13 @@ def test_distributional_hurdle_behaves_as_a_hurdle(panel, partitions):
     draws clipped to zero: the combined behavior a reversed base order
     would silently destroy."""
     model = SkDistributionalHurdleModel(make_config('dist_hurdle'), partitions)
-    model.fit(panel)
+    model.fit(train_window(da))
     per_step = model._models_by_target[TARGET]
     assert set(per_step) == {1, 3}
     for clf, reg in per_step.values():
         assert hasattr(clf, 'predict_proba')
         assert hasattr(reg, 'predict')
-    forecast = model.predict('forecasting')[TARGET]
+    forecast = model.predict(da, 'forecasting')[TARGET]
     assert forecast.dims == ('month_id', 'country_id', 'draws')
     assert forecast.sizes['draws'] == 5
     values = forecast.values

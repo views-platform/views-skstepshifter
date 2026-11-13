@@ -5,11 +5,19 @@ functionality, BEIGE = boundary conditions, RED = adversarial): each
 test's docstring names its tier. The taxonomy is a way of thinking
 about coverage, not a measured mechanism.
 
-The panel factory encodes the two structural constraints every model
-test depends on: the panel spans at least 13 months past
-``train_end`` (evaluation sequences read feature months up to
-``train_end + 12``), and the zero-inflation leaves positives above the
-zero in every step's training window.
+The panel factory encodes the structural constraints every model test
+depends on:
+
+- the panel spans at least 13 months past ``train_end``, because
+  evaluation sequences read feature months up to ``train_end + 12``;
+- every step's training window clears the models' fit guardrails: at
+  least 10,000 complete rows, and for the hurdles at least 1,000
+  positive rows. At step 3, 17 label months × 600 units = 10,200 rows,
+  of which roughly 38 % are positive.
+
+Model tests receive the panel the way the manager hands it over: through
+the real boundary converters as a (month, unit, feature) DataArray, with
+``fit`` seeing only the training window.
 """
 
 from __future__ import annotations
@@ -22,42 +30,48 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
+import xarray as xr
 from views_pipeline_core.managers.model import ModelPathManager
+from views_skstepshifter.infrastructure.frames import (
+    dataframe_to_feature_frame,
+    feature_frame_to_xarray,
+)
 from views_skstepshifter.manager.skstep_manager import SkDistributionalManager
 
 TRAIN = [1, 20]
 TEST = [21, 40]
 STEPS = [1, 3]
 TARGET = 'y'
+N_UNITS = 600
+VANISH_UNIT = 30
+LATE_UNIT = 99
+LATE_UNIT_FIRST_MONTH = 25
 
 
 def make_panel(
     *,
+    n_units: int = N_UNITS,
     vanish_unit: bool = False,
-    ghost_unit: bool = False,
-    target_nan: bool = False,
+    late_unit: bool = False,
     feature_nan: bool = True,
     seed: int = 5,
 ) -> pd.DataFrame:
-    """Deterministic synthetic panel with the shape the models consume.
+    """Deterministic synthetic panel shaped like a viewser DataFrame input.
 
-    MultiIndex (month_id, country_id), float64, two features and one
-    zero-inflated integer target tied to ``feat1`` (positives are
-    deterministic, not drawn). The knobs exist to make individual
-    ``_process_data``/``_prepare_X_y_step`` intents observable:
+    MultiIndex (month_id, country_id) over months 1-40 and units
+    10, 20, ..., float64, two features and one zero-inflated integer
+    target tied to ``feat1``. The knobs make individual boundary and
+    model intents observable:
 
-    - ``vanish_unit``: unit 30 disappears from month 38 on — dropped by
-      the last-month filter, so it must vanish from the outputs;
-    - ``ghost_unit``: unit 99 exists only in the last month — the
-      rectangle zero-fill gives it a synthetic zero history, so it
-      still receives predictions;
-    - ``target_nan``: three rows at month 5 carry a NaN target —
-      excluded from training labels;
-    - ``feature_nan``: five NaN feature cells — the median imputer
-      path.
+    - ``vanish_unit``: unit 30 disappears from month 38 on, so the
+      last-month filter drops it from the outputs;
+    - ``late_unit``: unit 99 first appears in month 25, so it has no
+      training rows and missing features at the earlier forecast
+      origins;
+    - ``feature_nan``: five NaN feature cells, filled by the imputer.
     """
     months = np.arange(1, 41)
-    units = [10, 20, 30]
+    units = np.arange(1, n_units + 1) * 10
     index = pd.MultiIndex.from_product([months, units], names=['month_id', 'country_id'])
     rng = np.random.default_rng(seed)
     df = pd.DataFrame(
@@ -67,21 +81,35 @@ def make_panel(
     df[TARGET] = np.where(df['feat1'] > 0.3, rng.integers(1, 8, len(index)), 0).astype(float)
     if feature_nan:
         df.iloc[:5, df.columns.get_loc('feat2')] = np.nan
-    if target_nan:
-        df.loc[(slice(5, 5), slice(None)), TARGET] = np.nan
     if vanish_unit:
         drop = df.index[
             (df.index.get_level_values('month_id') >= 38)
-            & (df.index.get_level_values('country_id') == 30)
+            & (df.index.get_level_values('country_id') == VANISH_UNIT)
         ]
         df = df.drop(index=drop)
-    if ghost_unit:
-        ghost = pd.DataFrame(
-            {'feat1': [0.5], 'feat2': [0.5], TARGET: [0.0]},
-            index=pd.MultiIndex.from_tuples([(40, 99)], names=['month_id', 'country_id']),
+    if late_unit:
+        late_months = np.arange(LATE_UNIT_FIRST_MONTH, 41)
+        late = pd.DataFrame(
+            {'feat1': 0.5, 'feat2': 0.5, TARGET: 1.0},
+            index=pd.MultiIndex.from_product(
+                [late_months, [LATE_UNIT]], names=['month_id', 'country_id']
+            ),
         )
-        df = pd.concat([df, ghost])
+        df = pd.concat([df, late]).sort_index()
     return df
+
+
+def to_da(panel: pd.DataFrame, targets: list[str] | None = None) -> xr.DataArray:
+    """Convert a panel into the model input through the real boundary converters."""
+    ff = dataframe_to_feature_frame(
+        panel, level='cm', targets=targets or [TARGET], train_end=TRAIN[1]
+    )
+    return feature_frame_to_xarray(ff)
+
+
+def train_window(da: xr.DataArray) -> xr.DataArray:
+    """Cut the input at the end of the training window, as the manager does before ``fit``."""
+    return da.sel(month_id=slice(None, TRAIN[1]))
 
 
 def make_config(variant: str, **overrides: Any) -> dict:
@@ -131,6 +159,11 @@ def make_config(variant: str, **overrides: Any) -> dict:
 @pytest.fixture
 def panel() -> pd.DataFrame:
     return make_panel()
+
+
+@pytest.fixture
+def da(panel: pd.DataFrame) -> xr.DataArray:
+    return to_da(panel)
 
 
 @pytest.fixture
@@ -220,6 +253,7 @@ def make_manager(tmp_path: Path) -> Callable[..., SkDistributionalManager]:
         manager._data_loader = MagicMock()
         manager._data_loader.partition_dict = {'train': TRAIN, 'test': TEST}
         manager._cached_data_path = tmp_path / 'cached_data.parquet'
+        manager._data_format = 'dataframe'
         manager.configs = {
             **manager.configs,
             'sweep': sweep,
