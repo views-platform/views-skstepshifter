@@ -28,7 +28,7 @@ from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 logger = logging.getLogger(__name__)
 
 
-class SkDistributionalManager(ForecastingModelManager):
+class SkStepshifterManager(ForecastingModelManager):
     """Pipeline manager for views-skstepshifter models.
 
     Extends the views-pipeline-core manager with the package-specific

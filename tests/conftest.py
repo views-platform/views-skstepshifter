@@ -36,7 +36,7 @@ from views_skstepshifter.infrastructure.frames import (
     dataframe_to_feature_frame,
     feature_frame_to_xarray,
 )
-from views_skstepshifter.manager.skstep_manager import SkDistributionalManager
+from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
 
 TRAIN = [1, 20]
 TEST = [21, 40]
@@ -172,8 +172,8 @@ def partitions() -> dict:
 
 
 @pytest.fixture
-def make_manager(tmp_path: Path) -> Callable[..., SkDistributionalManager]:
-    """Factory for real ``SkDistributionalManager`` instances on a mocked
+def make_manager(tmp_path: Path) -> Callable[..., SkStepshifterManager]:
+    """Factory for real ``SkStepshifterManager`` instances on a mocked
     model path.
 
     GREEN manager tests run through the real configuration-manager
@@ -198,7 +198,7 @@ def make_manager(tmp_path: Path) -> Callable[..., SkDistributionalManager]:
         extra_configs: dict | None = None,
         hp_overrides: dict | None = None,
         meta_overrides: dict | None = None,
-    ) -> SkDistributionalManager:
+    ) -> SkStepshifterManager:
         full = make_config(variant)
         meta = {
             'name': 'test_model',
@@ -244,11 +244,11 @@ def make_manager(tmp_path: Path) -> Callable[..., SkDistributionalManager]:
         mock_path.data_raw = tmp_path / 'data' / 'raw'
 
         with patch.object(
-            SkDistributionalManager,
+            SkStepshifterManager,
             '_load_config',
             side_effect=lambda file, func: files.get(file),
         ):
-            manager = SkDistributionalManager(mock_path, use_prediction_store=False)
+            manager = SkStepshifterManager(mock_path, use_prediction_store=False)
 
         manager._data_loader = MagicMock()
         manager._data_loader.partition_dict = {'train': TRAIN, 'test': TEST}

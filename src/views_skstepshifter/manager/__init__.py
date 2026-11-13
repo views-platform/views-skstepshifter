@@ -1,5 +1,5 @@
 from views_skstepshifter.manager.skstep_manager import (
-    SkDistributionalManager,
+    SkStepshifterManager,
 )
 
-__all__ = ['SkDistributionalManager']
+__all__ = ['SkStepshifterManager']

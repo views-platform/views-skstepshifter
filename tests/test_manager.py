@@ -20,7 +20,7 @@ import xarray as xr
 from views_frames import FeatureFrame, PredictionFrame, SpatialLevel, SpatioTemporalIndex
 from views_pipeline_core.data.model_path import ModelPathManager
 from views_skstepshifter.infrastructure.validation import ConfigContractError
-from views_skstepshifter.manager.skstep_manager import SkDistributionalManager
+from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
 from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
 from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
 from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
@@ -313,7 +313,7 @@ def test_real_scaffold_manager_smoke(scaffold):
     previous_root = ModelPathManager._root
     ModelPathManager._root = scaffold
     try:
-        manager = SkDistributionalManager(ModelPathManager('quiet_probe'))
+        manager = SkStepshifterManager(ModelPathManager('quiet_probe'))
         assert (manager._is_hurdle, manager._is_distributional) == (True, True)
         model = manager._get_model({'train': TRAIN, 'test': [21, 40]})
         assert type(model) is SkDistributionalHurdleModel

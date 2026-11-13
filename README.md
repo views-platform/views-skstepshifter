@@ -185,7 +185,7 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 
 ## 🏗 Architecture
 
-**Manager.** `SkDistributionalManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, loading and standardizing input data depending on the input format, saving and loading model artifacts, and converting model outputs into PredictionFrames.
+**Manager.** `SkStepshifterManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, loading and standardizing input data depending on the input format, saving and loading model artifacts, and converting model outputs into PredictionFrames.
 
 **Models.** A base class controls the basic workflow and signatures for all variants — algorithm selection and the fit/predict logic. The other variants extend it:
 
