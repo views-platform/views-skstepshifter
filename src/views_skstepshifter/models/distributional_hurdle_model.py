@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 import xarray as xr
 
 from views_skstepshifter.distributional.wrappers import (
@@ -51,7 +50,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         step: int,
         feature_month: int,
         target: str,
-        X: pd.DataFrame,
+        X: xr.DataArray,
     ) -> xr.DataArray:
         """Predict one forecast step by combining classifier probabilities with regression draws.
 
@@ -61,8 +60,8 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             feature_month (int): Forecast origin, the month the features are
                 taken from.
             target (str): Target to predict.
-            X (pd.DataFrame): Features at the forecast origin, one row per
-                unit.
+            X (xr.DataArray): Features at the forecast origin, with dims
+                (unit, feature).
 
         Returns:
             xr.DataArray: Combined draws named ``pred_<target>``, with dims
@@ -76,7 +75,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
 
         clf, reg = self._models_by_target[target][step]
 
-        preds_clf = np.asarray(clf.predict_proba(X)[:, 1])
+        preds_clf = np.asarray(clf.predict_proba(X.values)[:, 1])
         if not np.isfinite(preds_clf).all():
             raise ValueError(
                 f"Classifier predictions for target '{target}' at step {step} "
@@ -87,14 +86,14 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             dims=[self._time, self._level],
             coords={
                 self._time: [output_month],
-                self._level: X.index.get_level_values(self._level).to_numpy(),
+                self._level: X[self._level].values,
             },
             name=f'pred_{target}',
         )
 
         preds_reg = np.asarray(
             DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._config['model_reg']](
-                reg, X, self._pred_samples
+                reg, X.values, self._pred_samples
             )
         )
         if preds_reg.shape != (len(X), self._pred_samples):
@@ -110,7 +109,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             dims=[self._time, self._level, 'draws'],
             coords={
                 self._time: [output_month],
-                self._level: X.index.get_level_values(self._level).to_numpy(),
+                self._level: X[self._level].values,
                 'draws': np.arange(self._pred_samples),
             },
             name=f'pred_{target}',

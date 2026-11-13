@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-import pandas as pd
 import xarray as xr
 
 from views_skstepshifter.distributional.wrappers import (
@@ -18,10 +17,9 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
     """Stepshifter model that predicts a sample of draws for each unit and month.
 
     It uses regressors that estimate a predictive distribution for each
-    row, so every forecast includes its uncertainty. Data preparation,
-    fitting and the prediction loop are inherited from
-    ``SkStepshifterModel``; only the estimator catalog and the per-step
-    prediction differ.
+    row, so every forecast includes its uncertainty. Fitting and the
+    prediction loop are inherited from ``SkStepshifterModel``; only the
+    estimator catalog and the per-step prediction differ.
 
     Args:
         config (dict): Merged model config, including ``pred_samples``.
@@ -89,7 +87,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         step: int,
         feature_month: int,
         target: str,
-        X: pd.DataFrame,
+        X: xr.DataArray,
     ) -> xr.DataArray:
         """Predict a sample of draws per unit for one forecast step.
 
@@ -99,8 +97,8 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             feature_month (int): Forecast origin, the month the features are
                 taken from.
             target (str): Target to predict.
-            X (pd.DataFrame): Features at the forecast origin, one row per
-                unit.
+            X (xr.DataArray): Features at the forecast origin, with dims
+                (unit, feature).
 
         Returns:
             xr.DataArray: ``pred_samples`` draws per unit, named
@@ -116,7 +114,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
         preds_raw = np.asarray(
             DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._config['model_reg']](
-                model, X, self._pred_samples
+                model, X.values, self._pred_samples
             )
         )
         if preds_raw.shape != (len(X), self._pred_samples):
@@ -132,7 +130,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             dims=[self._time, self._level, 'draws'],
             coords={
                 self._time: [output_month],
-                self._level: X.index.get_level_values(self._level).to_numpy(),
+                self._level: X[self._level].values,
                 'draws': np.arange(self._pred_samples),
             },
             name=f'pred_{target}',

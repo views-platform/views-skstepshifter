@@ -2,11 +2,20 @@ import logging
 import pickle
 from typing import Any
 
-from views_frames import FrameMetadata, PredictionFrame
+import xarray as xr
+from views_frames import FeatureFrame, FrameMetadata, PredictionFrame
 from views_pipeline_core.files.utils import generate_model_file_name, read_dataframe
 from views_pipeline_core.managers.model import ForecastingModelManager, ModelPathManager
+from views_pipeline_core.modules.dataloaders.datafactory_contract import (
+    DATA_FORMAT_DATAFRAME,
+    DATA_FORMAT_FEATURE_FRAME,
+)
 
-from views_skstepshifter.infrastructure.frames import prediction_frame_from_xarray
+from views_skstepshifter.infrastructure.frames import (
+    dataframe_to_feature_frame,
+    feature_frame_to_xarray,
+    xarray_to_prediction_frame,
+)
 from views_skstepshifter.infrastructure.validation import (
     DISTRIBUTIONAL_REGRESSORS,
     validate_config,
@@ -38,6 +47,8 @@ class SkDistributionalManager(ForecastingModelManager):
             ``prediction_format="prediction_frame"``.
 
     Methods:
+        _load_da: Load the run's input data as a (month, unit, feature)
+            DataArray.
         _prediction_frames: Convert model output into PredictionFrames with
             run metadata.
         _resolve_parameters: Rebuild sweep parameters into the shape the
@@ -50,6 +61,9 @@ class SkDistributionalManager(ForecastingModelManager):
             evaluation predictions.
         _forecast_model_artifact: Load a saved model and generate a
             forecast.
+        _save_model: Save a fitted model as an artifact for the current
+            run type.
+        _load_model: Resolve an artifact by name and load it.
         _evaluate_sweep: Generate evaluation predictions from a model
             trained in a sweep run.
     """
@@ -73,6 +87,45 @@ class SkDistributionalManager(ForecastingModelManager):
         }
         reg_name = self.configs['model_reg'] if self._is_hurdle else self.configs['algorithm']
         self._is_distributional = reg_name in DISTRIBUTIONAL_REGRESSORS
+        self._da: xr.DataArray | None = None
+
+    def _load_da(self) -> xr.DataArray:
+        """Load the run's input data as a (month, unit, feature) DataArray.
+
+        Handles both viewser and datafactory input. Both formats end up as one FeatureFrame:
+        DataFrame inputs are preprocessed and converted, FeatureFrame inputs are memory-mapped
+        from the frame cache. The result is stored as an attribute for the rest of the run.
+
+        Raises:
+            ValueError: If the run's data format is not supported, or a
+                target is missing from the input columns.
+        """
+
+        if self._da is not None:
+            return self._da
+
+        if self._data_format == DATA_FORMAT_DATAFRAME:
+            ff = dataframe_to_feature_frame(
+                read_dataframe(self._get_cached_data_path()),
+                level=self.configs['level'],
+                targets=self.configs['regression_targets'],
+                train_end=self._data_loader.partition_dict['train'][1],
+            )
+        elif self._data_format == DATA_FORMAT_FEATURE_FRAME:
+            ff = FeatureFrame.load(self._get_cached_frame_path(), mmap=True)
+        else:
+            raise ValueError(f'Unsupported data format {self._data_format!r}.')
+
+        # Ensure targets are contained in data selection
+        missing = [t for t in self.configs['regression_targets'] if t not in ff.feature_names]
+        if missing:
+            raise ValueError(
+                f'Targets {missing} are absent from the input columns '
+                f'{list(ff.feature_names)}; the input must carry them as columns.'
+            )
+
+        self._da = feature_frame_to_xarray(ff)
+        return self._da
 
     def _prediction_frames(self, predictions: dict) -> dict:
         """Convert model output into PredictionFrames with run metadata.
@@ -95,16 +148,14 @@ class SkDistributionalManager(ForecastingModelManager):
         for target, arrays in predictions.items():
             if isinstance(arrays, list):
                 frames[target] = [
-                    prediction_frame_from_xarray(da, level=level, metadata=metadata)
-                    for da in arrays
+                    xarray_to_prediction_frame(da, level=level, metadata=metadata) for da in arrays
                 ]
-                continue
-
-            frames[target] = prediction_frame_from_xarray(
-                arrays,
-                level=level,
-                metadata=metadata,
-            )
+            else:
+                frames[target] = xarray_to_prediction_frame(
+                    arrays,
+                    level=level,
+                    metadata=metadata,
+                )
         return frames
 
     def _resolve_parameters(self) -> None:
@@ -163,6 +214,56 @@ class SkDistributionalManager(ForecastingModelManager):
 
         return model
 
+    def _save_model(self, model: SkStepshifterModel) -> None:
+        """Save a fitted model as an artifact for the current run type."""
+        filename = generate_model_file_name(self.configs['run_type'], file_extension='.pkl')
+        try:
+            with open(self._model_path.artifacts / filename, 'wb') as f:
+                pickle.dump(model, f)
+            logger.info(f'Model successfully saved to {self._model_path.artifacts / filename}')
+        except Exception:
+            logger.exception(f'Failed to save model to {self._model_path.artifacts / filename}')
+            raise
+
+    def _load_model(self, artifact_name: str) -> SkStepshifterModel:
+        """Resolve an artifact by name, or the latest one for the run type,
+        and load it, recording its timestamp in the configs.
+
+        Args:
+            artifact_name (str): Artifact to load; the latest one for the
+                run type when empty.
+
+        Returns:
+            SkStepshifterModel: The loaded model.
+
+        Raises:
+            FileNotFoundError: If the artifact does not exist.
+        """
+        if artifact_name:
+            logger.info(f'Using (non-default) artifact: {artifact_name}')
+
+            if not artifact_name.endswith('.pkl'):
+                artifact_name += '.pkl'
+            path_artifact = self._model_path.artifacts / artifact_name
+        else:
+            # use the latest model artifact based on the run type
+            path_artifact = self._model_path.get_latest_model_artifact_path(
+                self.configs['run_type']
+            )
+            logger.info(
+                f'Using latest (default) run type ({self.configs["run_type"]}) specific '
+                f'artifact {path_artifact.name}'
+            )
+
+        self.configs = {'timestamp': path_artifact.stem[-15:]}
+
+        try:
+            with open(path_artifact, 'rb') as f:
+                return pickle.load(f)
+        except FileNotFoundError:
+            logger.exception(f'Model artifact not found at {path_artifact}')
+            raise
+
     def _train_model_artifact(self) -> SkStepshifterModel:
         """Validate the config, train the model, and save it unless a sweep is running.
 
@@ -176,19 +277,24 @@ class SkDistributionalManager(ForecastingModelManager):
 
         validate_config(self.config)
 
-        path_artifacts = self._model_path.artifacts
         self._resolve_parameters()
-
-        run_type = self.configs['run_type']
-        df_source = read_dataframe(self._get_cached_data_path())
 
         partitioner_dict = self._data_loader.partition_dict
         stepshift_model = self._get_model(partitioner_dict)
-        stepshift_model.fit(df_source)
+
+        # load the data
+        da = self._load_da()
+
+        # Only pass data up to the end of the training window to fit
+        train_end = partitioner_dict['train'][1]
+        stepshift_model.fit(da.sel(month_id=slice(None, train_end)))
 
         if not self.configs['sweep']:
-            model_filename = generate_model_file_name(run_type, file_extension='.pkl')
-            stepshift_model.save(path_artifacts / model_filename)
+            # TODO: artifacts no longer carry their input data, so they are only
+            # meaningful together with the frame cache. Revisit tying an artifact to
+            # the cache's provenance record, and how that relates to artifact naming
+            # (generate_model_file_name).
+            self._save_model(stepshift_model)
         return stepshift_model
 
     def _evaluate_model_artifact(
@@ -208,34 +314,10 @@ class SkDistributionalManager(ForecastingModelManager):
         Raises:
             FileNotFoundError: If the artifact does not exist.
         """
-        path_artifacts = self._model_path.artifacts
-        run_type = self.configs['run_type']
-
-        # if an artifact name is provided through the CLI, use it.
-        # Otherwise, get the latest model artifact based on the run type
-        if artifact_name:
-            logger.info(f'Using (non-default) artifact: {artifact_name}')
-
-            if not artifact_name.endswith('.pkl'):
-                artifact_name += '.pkl'
-            path_artifact = path_artifacts / artifact_name
-        else:
-            # use the latest model artifact based on the run type
-            path_artifact = self._model_path.get_latest_model_artifact_path(run_type)
-            logger.info(
-                f'Using latest (default) run type ({run_type}) specific artifact {path_artifact.name}'
-            )
-
-        self.configs = {'timestamp': path_artifact.stem[-15:]}
-
-        try:
-            with open(path_artifact, 'rb') as f:
-                stepshift_model: SkDistributionalStepshifterModel = pickle.load(f)
-        except FileNotFoundError:
-            logger.exception(f'Model artifact not found at {path_artifact}')
-            raise
-
-        return self._prediction_frames(stepshift_model.predict(run_type, eval_type))
+        stepshift_model = self._load_model(artifact_name)
+        da = self._load_da()
+        predictions = stepshift_model.predict(da, self.configs['run_type'], eval_type)
+        return self._prediction_frames(predictions)
 
     def _forecast_model_artifact(self, artifact_name: str) -> dict[str, PredictionFrame]:
         """Load a saved model and generate a forecast.
@@ -251,37 +333,14 @@ class SkDistributionalManager(ForecastingModelManager):
         Raises:
             FileNotFoundError: If the artifact does not exist.
         """
-        path_artifacts = self._model_path.artifacts
-        run_type = self.configs['run_type']
-
-        # if an artifact name is provided through the CLI, use it.
-        # Otherwise, get the latest model artifact based on the run type
-        if artifact_name:
-            logger.info(f'Using (non-default) artifact: {artifact_name}')
-
-            if not artifact_name.endswith('.pkl'):
-                artifact_name += '.pkl'
-            path_artifact = path_artifacts / artifact_name
-        else:
-            # use the latest model artifact based on the run type
-            path_artifact = self._model_path.get_latest_model_artifact_path(run_type)
-            logger.info(
-                f'Using latest (default) run type ({run_type}) specific artifact {path_artifact.name}'
-            )
-
-        self.configs = {'timestamp': path_artifact.stem[-15:]}
-
-        try:
-            with open(path_artifact, 'rb') as f:
-                stepshift_model = pickle.load(f)
-        except FileNotFoundError:
-            logger.exception(f'Model artifact not found at {path_artifact}')
-            raise
-
-        return self._prediction_frames(stepshift_model.predict(run_type))
+        stepshift_model = self._load_model(artifact_name)
+        da = self._load_da()
+        predictions = stepshift_model.predict(da, self.configs['run_type'])
+        return self._prediction_frames(predictions)
 
     def _evaluate_sweep(self, eval_type: str, model: Any) -> dict[str, list[PredictionFrame]]:
         """Generate evaluation predictions from a model trained in a sweep run."""
+        da = self._load_da()
         run_type = self.configs['run_type']
-
-        return self._prediction_frames(model.predict(run_type, eval_type))
+        predictions = model.predict(da, run_type, eval_type)
+        return self._prediction_frames(predictions)

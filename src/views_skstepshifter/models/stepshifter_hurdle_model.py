@@ -4,7 +4,6 @@ import logging
 from typing import Any
 
 import numpy as np
-import pandas as pd
 import xarray as xr
 from tqdm import tqdm
 
@@ -21,8 +20,8 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
     regressor fit on the positive rows only estimates the count given that
     it does. The forecast is ``p * y_hat``, rounded to an integer. The
     two-stage fit and the classifier catalog are shared with the
-    distributional hurdle. ``fit``, ``predict`` and ``save`` are inherited
-    from ``SkStepshifterModel``.
+    distributional hurdle. ``fit`` and ``predict`` are inherited from
+    ``SkStepshifterModel``.
 
     Args:
         config (dict): Merged model config, with ``model_clf``, ``model_reg``
@@ -111,37 +110,43 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         counts = self._enforce_count_format(predictions, target=target, step=step)
         return np.maximum(counts, 1)
 
-    def _fit_by_step(self, target: str) -> dict[int, Any]:
+    def _fit_by_step(
+        self, da: xr.DataArray, target: str, pos_threshold: int = 1000
+    ) -> dict[int, Any]:
         """Fit the classifier and the regressor for each forecast step of a target.
 
         The classifier is fit on all training rows to predict ``y > 0``.
         The regressor is fit on the positive rows only.
 
         Args:
+            da (xr.DataArray): Training data with dims (month, unit, feature).
             target (str): Target column to fit.
+            pos_threshold (int): Minimum number of positive rows the step
+                must provide.
 
         Returns:
             dict[int, Any]: ``(classifier, regressor)`` pairs, keyed by step.
 
         Raises:
-            ValueError: If a step has no positive training rows.
+            ValueError: If a step has fewer than ``pos_threshold`` positive
+                training rows.
         """
         hurdle_component_models = {}
         for step in tqdm(self._steps, desc=f'fits for {target}'):
-            X_step, y_step = self._prepare_X_y_step(step, target)
+            X_step, y_step = self._prepare_X_y_step(da, step, target)
 
             clf_model = self._set_random_state(self._clf(**self._clf_params))
             clf_model.fit(X_step, (y_step > 0).astype(int))
 
             positive = y_step > 0
-            if not positive.any():
+            if positive.sum() < pos_threshold:
                 raise ValueError(
-                    f'No positive training observations for target '
-                    f"'{target}' at step {step}; the positive stage "
-                    f'cannot be fit.'
+                    f'Fewer than {pos_threshold} positive training observations for target '
+                    f"'{target}' at step {step}; the positive stage will not be fit. "
+                    'Check the data or lower this threshold in the implementation.'
                 )
             positive_model = self._set_random_state(self._reg(**self._reg_params))
-            positive_model.fit(X_step.loc[positive], y_step.loc[positive])
+            positive_model.fit(X_step[positive], y_step[positive])
             hurdle_component_models[step] = (clf_model, positive_model)
         return hurdle_component_models
 
@@ -150,7 +155,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         step: int,
         feature_month: int,
         target: str,
-        X: pd.DataFrame,
+        X: xr.DataArray,
     ) -> xr.DataArray:
         """Predict one forecast step as the event probability times the predicted count.
 
@@ -160,8 +165,8 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
             feature_month (int): Forecast origin, the month the features are
                 taken from.
             target (str): Target to predict.
-            X (pd.DataFrame): Features at the forecast origin, one row per
-                unit.
+            X (xr.DataArray): Features at the forecast origin, with dims
+                (unit, feature).
 
         Returns:
             xr.DataArray: Point predictions named ``pred_<target>``, with dims
@@ -174,8 +179,8 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
 
         clf, reg = self._models_by_target[target][step]
 
-        preds_clf = np.asarray(clf.predict_proba(X)[:, 1])
-        preds_reg = np.asarray(reg.predict(X))
+        preds_clf = np.asarray(clf.predict_proba(X.values)[:, 1])
+        preds_reg = np.asarray(reg.predict(X.values))
         preds_reg = self._enforce_positive_count_predictions(preds_reg, target=target, step=step)
         preds = preds_clf * preds_reg
         if preds.shape != (len(X),):
@@ -190,7 +195,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
             dims=[self._time, self._level],
             coords={
                 self._time: [output_month],
-                self._level: X.index.get_level_values(self._level).to_numpy(),
+                self._level: X[self._level].values,
             },
             name=f'pred_{target}',
         )

@@ -1,7 +1,10 @@
-"""Conversion between the models' xarray arrays and views-frames.
+"""Conversion between the platform's data formats and the models' xarray arrays.
 
 The models work with xarray, while views-frames is the platform's
-exchange format. Frame-specific details, such as the sample axis that
+exchange format. On the input side, DataFrame inputs are preprocessed
+and converted to FeatureFrames, and FeatureFrames are reshaped into the
+DataArray the models receive. On the output side, model arrays become
+PredictionFrames. Frame-specific details, such as the sample axis that
 every PredictionFrame has, are handled here so the models do not need to
 know about them.
 """
@@ -11,7 +14,9 @@ from __future__ import annotations
 import logging
 
 import numpy as np
+import pandas as pd
 import xarray as xr
+from sklearn.impute import SimpleImputer
 from views_frames import (
     FeatureFrame,
     FrameMetadata,
@@ -23,7 +28,7 @@ from views_frames import (
 logger = logging.getLogger(__name__)
 
 
-def prediction_frame_from_xarray(
+def xarray_to_prediction_frame(
     da: xr.DataArray,
     level: str,
     metadata: FrameMetadata | None = None,
@@ -84,69 +89,83 @@ def prediction_frame_from_xarray(
     )
 
 
-def xarray_from_feature_frame(
-    ff: FeatureFrame,
-    targets: list[str] | None = None,
-) -> xr.Dataset:
-    """Convert an observed FeatureFrame into an xarray Dataset.
+def dataframe_to_feature_frame(
+    df: pd.DataFrame,
+    level: str,
+    targets: list[str],
+    train_end: int,
+) -> FeatureFrame:
+    """Preprocess a DataFrame input and convert it to a FeatureFrame.
 
-    This is the input-side counterpart of
-    :func:`prediction_frame_from_xarray`. Every column, features and
-    targets alike, becomes a (time, unit) variable. The frame must cover
-    the full (time, unit) grid; an incomplete frame is treated as a data
-    error rather than filled.
+    Only units present in the panel's last month are modelled. Missing
+    feature values are filled with each feature's median over the training
+    period; targets are not imputed. Months in which a unit does not appear
+    in the input, such as those before a country existed, are added as
+    missing values, so the frame is a complete (time, unit) grid.
+
+    Args:
+        df (pd.DataFrame): Panel indexed by (time, unit), with features and
+            targets as columns.
+        level (str): Platform level key, e.g. ``"cm"``.
+        targets (list[str]): Target columns, excluded from imputation.
+        train_end (int): Last month of the training period; the imputation
+            medians are computed up to and including this month.
+
+    Returns:
+        FeatureFrame: The preprocessed panel as a time-major frame.
+    """
+    time, unit = df.index.names[0], df.index.names[1]
+    independent_variables = [c for c in df.columns if c not in targets]
+
+    df = df.sort_index()
+    last_month_id = df.index.get_level_values(time).max()
+    existing_country_ids = df.loc[last_month_id].index.unique()
+    df = df.loc[df.index.get_level_values(unit).isin(existing_country_ids)]
+
+    # Imputation for missing feature values, with medians from the training period
+    impute_index = df.loc[slice(None, train_end)].index
+    imputer = SimpleImputer(strategy='median').fit(df.loc[impute_index, independent_variables])
+    df[independent_variables] = imputer.transform(df[independent_variables])
+
+    # full combination of time and unit filled with NAs
+    months = df.index.get_level_values(time).unique()
+    all_combinations = pd.MultiIndex.from_product(
+        [months, existing_country_ids], names=[time, unit]
+    )
+    df = df.reindex(all_combinations)
+
+    index = SpatioTemporalIndex(
+        time=all_combinations.get_level_values(time).to_numpy(),
+        unit=all_combinations.get_level_values(unit).to_numpy(),
+        level=SpatialLevel(level),
+    )
+    ff = FeatureFrame.from_2d(df.to_numpy(), index, list(df.columns))
+    return ff
+
+
+def feature_frame_to_xarray(ff: FeatureFrame) -> xr.DataArray:
+    """Reshape a FeatureFrame into a (month, unit, feature) DataArray.
+
+    The frame must be a complete (time, unit) grid in time-major order with
+    sorted units, so its row axis reshapes directly into (month, unit).
+    The DataArray shares the frame's values, including a memory map.
 
     Args:
         ff (FeatureFrame): Observed frame with a single sample.
-        targets (list[str] | None): Columns that must be present; recorded in
-            ``ds.attrs["targets"]``.
 
     Returns:
-        xr.Dataset: A Dataset with one (month_id, unit) variable per column.
-
-    Raises:
-        ValueError: If the frame is not a complete single-sample grid, or
-            a target column is missing.
+        xr.DataArray: The frame's values with dims (month_id, unit,
+        feature).
     """
-    entity_column = ff.index.level.entity_column
-    time = np.asarray(ff.identifiers['time'], dtype=np.int64)
-    unit = np.asarray(ff.identifiers['unit'], dtype=np.int64)
-    values = np.asarray(ff.values, dtype=np.float32)
-
-    if values.ndim != 3 or values.shape[2] != 1:
-        raise ValueError(
-            f'FeatureFrame values must be (N, F, 1) for observed data, got {values.shape}.'
-        )
-    if len(time) != values.shape[0] or len(unit) != values.shape[0]:
-        raise ValueError('FeatureFrame identifiers and values disagree on row count.')
-
-    if targets is not None:
-        missing = [name for name in targets if name not in ff.feature_names]
-        if missing:
-            raise ValueError(
-                f'Targets {missing} are absent from the FeatureFrame columns '
-                f'{list(ff.feature_names)} — the frame must carry them as features.'
-            )
-
-    months, time_index = np.unique(time, return_inverse=True)
-    units, unit_index = np.unique(unit, return_inverse=True)
-    grid_shape = (len(months), len(units))
-    if values.shape[0] != grid_shape[0] * grid_shape[1]:
-        raise ValueError(
-            f'FeatureFrame rows ({values.shape[0]}) do not cover the full '
-            f'({grid_shape[0]} x {grid_shape[1]}) (time, entity) grid.'
-        )
-
-    data_vars = {}
-    flat = values[:, :, 0]
-    for position, name in enumerate(ff.feature_names):
-        column = np.full(grid_shape, np.nan, dtype=np.float32)
-        column[time_index, unit_index] = flat[:, position]
-        data_vars[name] = (('month_id', entity_column), column)
-
-    ds = xr.Dataset(
-        data_vars,
-        coords={'month_id': months, entity_column: units},
+    assert np.array_equal(ff.index.argsort(), np.arange(ff.n_rows)), (
+        'FeatureFrame rows are not sorted time-major by (time, unit).'
     )
-    ds.attrs['targets'] = list(targets) if targets is not None else []
-    return ds
+    entity_column = ff.index.level.entity_column
+    months = np.unique(ff.index.time)
+    units = np.unique(ff.index.unit)
+    values = ff.values[:, :, 0].reshape(len(months), len(units), ff.n_features)
+    return xr.DataArray(
+        values,
+        dims=('month_id', entity_column, 'feature'),
+        coords={'month_id': months, entity_column: units, 'feature': ff.feature_names},
+    )
