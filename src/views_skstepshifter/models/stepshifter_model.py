@@ -300,9 +300,20 @@ class SkStepshifterModel(BaseEstimator):
         Returns:
             xr.DataArray: The sequence's predictions over all steps,
             concatenated along the time dimension.
+
+        Raises:
+            ValueError: If any unit has a missing feature at the origin.
         """
         feature_month = self._train_end + sequence_number
         X = da.sel({self._time: feature_month})
+
+        incomplete = np.isnan(X.values).any(axis=1)
+        if incomplete.any():
+            units = X[self._level].values[incomplete]
+            raise ValueError(
+                f'Origin {feature_month}: {len(units)} units have missing features, '
+                f'check the preprocessing: {units.tolist()}'
+            )
 
         preds_by_step = [self._predict_step(step, feature_month, target, X) for step in self.steps]
         return xr.concat(preds_by_step, dim=self._time)
@@ -332,7 +343,8 @@ class SkStepshifterModel(BaseEstimator):
         Raises:
             NotFittedError: If the model has not been fit.
             ValueError: If the features of ``da`` differ from those the model
-                was fit on, in names or order, or if ``eval_type`` is not
+                was fit on, in names or order, if a unit has missing features
+                at a forecast origin, or if ``eval_type`` is not
                 ``"standard"``.
         """
         check_is_fitted(self, 'is_fitted_')
