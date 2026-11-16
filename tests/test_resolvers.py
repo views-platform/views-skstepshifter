@@ -12,25 +12,20 @@ from views_skstepshifter.infrastructure.validation import (
     DISTRIBUTIONAL_REGRESSORS,
     POINT_REGRESSORS,
 )
-from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
-from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
-from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
-from .conftest import make_config
-
-PARTITIONS = {'train': [1, 20], 'test': [21, 40]}
+from .conftest import make_config, make_model
 
 
 def point_model():
-    return SkStepshifterModel(make_config('point_single'), PARTITIONS)
+    return make_model('point_single')
 
 
 def dist_model():
-    return SkDistributionalStepshifterModel(make_config('dist_single'), PARTITIONS)
+    return make_model('dist_single')
 
 
 def hurdle_model():
-    return SkStepshifterHurdleModel(make_config('point_hurdle'), PARTITIONS)
+    return make_model('point_hurdle')
 
 
 @pytest.mark.parametrize('name', POINT_REGRESSORS)

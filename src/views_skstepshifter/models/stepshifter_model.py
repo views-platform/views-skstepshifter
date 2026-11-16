@@ -8,7 +8,6 @@ import xarray as xr
 from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 from tqdm import tqdm
-from views_pipeline_core.managers.model import ForecastingModelManager
 
 logger = logging.getLogger(__name__)
 
@@ -18,22 +17,21 @@ class SkStepshifterModel(BaseEstimator):
 
     This is the base class of the model family. The model for step ``s``
     learns to predict month ``t`` from the features at month ``t - s``.
-    Forecasts are made from one or more origins after the end of the
-    training window. The input is a (month, unit, feature) DataArray
-    prepared by the manager. Fitting, the prediction loop and estimator
-    seeding are implemented here and shared by all variants.
-    Subclasses replace the estimator catalog and the per-step prediction,
-    and the hurdle variants also replace the fit.
+    The input is a (month, unit, feature) DataArray prepared by the
+    manager, which also chooses the forecast origins; the model knows
+    nothing about run types or partitions. Fitting, prediction from an
+    origin and estimator seeding are implemented here and shared by all
+    variants. Subclasses replace the estimator catalog and the per-step
+    prediction, and the hurdle variants also replace the fit.
 
     Args:
         config (dict): Merged model config, already checked by the config gate.
-        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
-            ``test`` month ranges.
+        parameters (dict): Estimator keyword arguments, resolved by the
+            manager.
 
     Attributes:
         steps: The configured forecast steps.
         targets: The configured target names.
-        config: The merged model config.
         rng: Random generator seeded from ``rng_seed``, used for
             model-level sampling.
         is_fitted_: Set by ``fit`` once every estimator is trained;
@@ -41,7 +39,8 @@ class SkStepshifterModel(BaseEstimator):
 
     Methods:
         fit: Fit the estimators for all forecast steps and targets.
-        predict: Generate predictions for all targets.
+        predict: Predict all forecast steps for every target from one
+            forecast origin.
         _set_random_state: Set an estimator's ``random_state`` to the
             config's ``rng_seed``.
         _enforce_count_format: Validate predictions and convert them to
@@ -53,17 +52,15 @@ class SkStepshifterModel(BaseEstimator):
         _fit_by_step: Fit one estimator per forecast step for a target.
         _predict_step: Predict one forecast step from the features at the
             forecast origin.
-        _predict_sequence: Predict all forecast steps from one origin.
+        _check_is_fitted: Check that the model is fitted and that the input
+            carries its training features.
     """
 
-    def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
-        self._config = config
+    def __init__(self, config: dict, parameters: dict):
         # extract run-relevant config
         self._steps = config['steps']
-        self._train_start, self._train_end = partitioner_dict['train']
-        self._test_start, self._test_end = partitioner_dict['test']
         self._reg = self._resolve_reg_model(config['model_reg'])
-        self._reg_params = config['parameters']
+        self._reg_params = parameters
         # setup storage of fitted models
         self._models_by_target: dict[str, dict[int, object]] = {}
         self._targets = config['regression_targets']
@@ -264,14 +261,13 @@ class SkStepshifterModel(BaseEstimator):
         Raises:
             ValueError: If any prediction is NaN or infinite.
         """
-        output_month = feature_month + step
 
         model = self._models_by_target[target][step]
 
         preds_raw = np.asarray(model.predict(X.values))  # type: ignore
-
         preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
 
+        output_month = feature_month + step
         return xr.DataArray(
             data=preds_raw[np.newaxis, :],
             dims=[self._time, self._level],
@@ -282,32 +278,41 @@ class SkStepshifterModel(BaseEstimator):
             name=f'pred_{target}',
         )
 
-    def _predict_sequence(
+    def predict(
         self,
         da: xr.DataArray,
-        sequence_number: int,
-        target: str,
-    ) -> xr.DataArray:
-        """Predict all forecast steps from one origin.
+        feature_month: int,
+    ) -> dict[str, xr.DataArray]:
+        """Predict all forecast steps for every target from one forecast origin.
+
+        Every step's prediction is made from the features at the origin, so
+        step ``s`` lands at ``feature_month + s``. Every unit must have
+        complete features at the origin: a missing value there means the
+        data preparation left a gap, so it fails rather than dropping the
+        unit or passing the gap to the estimator.
 
         Args:
             da (xr.DataArray): Input data with dims (month, unit, feature),
-                covering the forecast origins.
-            sequence_number (int): Offset of the origin after the end of the
-                training window.
-            target (str): Target to predict.
+                covering the origin.
+            feature_month (int): Forecast origin, the month the features are
+                taken from.
 
         Returns:
-            xr.DataArray: The sequence's predictions over all steps,
-            concatenated along the time dimension.
+            dict[str, xr.DataArray]: Per target, the predictions over all
+            steps, with dims (month, unit), plus ``draws`` in the
+            distributional variants.
 
         Raises:
-            ValueError: If any unit has a missing feature at the origin.
+            NotFittedError: If the model has not been fit.
+            ValueError: If the input's features differ from the training
+                features, or a unit has a missing feature at the origin.
         """
-        feature_month = self._train_end + sequence_number
+        self._check_is_fitted(da)
         X = da.sel({self._time: feature_month})
 
         incomplete = np.isnan(X.values).any(axis=1)
+        # TODO: there are always NA values at grid level in some indicators, e.g. V-Dem -
+        # think about how to deal with this
         if incomplete.any():
             units = X[self._level].values[incomplete]
             raise ValueError(
@@ -315,37 +320,29 @@ class SkStepshifterModel(BaseEstimator):
                 f'check the preprocessing: {units.tolist()}'
             )
 
-        preds_by_step = [self._predict_step(step, feature_month, target, X) for step in self.steps]
-        return xr.concat(preds_by_step, dim=self._time)
+        predictions = {}
+        for target in self.targets:
+            preds_by_step = [
+                self._predict_step(step, feature_month, target, X) for step in self.steps
+            ]
+            predictions[target] = xr.concat(preds_by_step, dim=self._time)
 
-    def predict(
-        self, da: xr.DataArray, run_type: str, eval_type: str = 'standard'
-    ) -> dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]:
-        """Generate predictions for all targets.
+        return predictions
 
-        The output structure matches the platform's prediction-frame
-        contract, so the manager can convert it directly.
+    def _check_is_fitted(self, da: xr.DataArray) -> None:
+        """Check that the model is fitted and that the input carries its training features.
+
+        The estimators see plain arrays, so an input whose features differ
+        from the training features in names or order would be scored
+        against the wrong columns without any error.
 
         Args:
-            da (xr.DataArray): Input data with dims (month, unit, feature),
-                covering the forecast origins.
-            run_type (str): ``"forecasting"`` for a single forecast from the
-                end of the training window; any other run type evaluates over
-                all rolling origins.
-            eval_type (str): Evaluation scheme; only ``"standard"`` is
-                supported.
-
-        Returns:
-            dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]: For
-            forecasting, one array per target. For evaluation, a list of arrays
-            per target, one per rolling origin.
+            da (xr.DataArray): Input data with dims (month, unit, feature).
 
         Raises:
             NotFittedError: If the model has not been fit.
-            ValueError: If the features of ``da`` differ from those the model
-                was fit on, in names or order, if a unit has missing features
-                at a forecast origin, or if ``eval_type`` is not
-                ``"standard"``.
+            ValueError: If the input's features differ from the training
+                features, in names or order.
         """
         check_is_fitted(self, 'is_fitted_')
         # The estimators see plain arrays, check that input matches training features
@@ -356,26 +353,6 @@ class SkStepshifterModel(BaseEstimator):
                 f'was fit on {list(self._features)}, in names or order.'
             )
 
-        if run_type != 'forecasting':
-            if eval_type != 'standard':
-                raise ValueError(
-                    f"{eval_type} is not supported now. Please use 'standard' evaluation type."
-                )
-
-            total_sequence_number = ForecastingModelManager._resolve_evaluation_sequence_number(
-                eval_type
-            )
-            predictions = {
-                target: [
-                    self._predict_sequence(da, sequence_number, target)
-                    for sequence_number in range(total_sequence_number)
-                ]
-                for target in self.targets
-            }
-        else:
-            predictions = {target: self._predict_sequence(da, 0, target) for target in self.targets}
-        return predictions
-
     @property
     def steps(self) -> list[int]:
         """The configured forecast steps."""
@@ -385,8 +362,3 @@ class SkStepshifterModel(BaseEstimator):
     def targets(self) -> list[str]:
         """The configured target names."""
         return self._targets
-
-    @property
-    def config(self) -> dict:
-        """The merged model config."""
-        return self._config

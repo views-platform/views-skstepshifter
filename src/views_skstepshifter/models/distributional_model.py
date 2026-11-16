@@ -23,8 +23,8 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
     Args:
         config (dict): Merged model config, including ``pred_samples``.
-        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
-            ``test`` month ranges.
+        parameters (dict): Estimator keyword arguments, resolved by the
+            manager.
 
     Methods:
         _resolve_reg_model: Return the estimator class for a
@@ -33,9 +33,10 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             step.
     """
 
-    def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
-        super().__init__(config, partitioner_dict)
+    def __init__(self, config: dict, parameters: dict):
+        super().__init__(config, parameters)
         self._pred_samples = config['pred_samples']
+        self._model_reg = config['model_reg']
 
     def _resolve_reg_model(self, func_name: str) -> type:
         """Return the estimator class for a distributional regressor name.
@@ -113,9 +114,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         model = self._models_by_target[target][step]
 
         preds_raw = np.asarray(
-            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._config['model_reg']](
-                model, X.values, self._pred_samples
-            )
+            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](model, X.values, self._pred_samples)
         )
         if preds_raw.shape != (len(X), self._pred_samples):
             raise ValueError(

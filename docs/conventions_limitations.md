@@ -104,6 +104,10 @@ see.
 
 ### Prediction input
 
+- **The manager chooses the forecast origins; the model predicts from one origin at a time.**
+  Step `s` from origin `o` lands at month `o + s`. Evaluation runs predict from one origin per
+  rolling-origin sequence, starting at the end of the training window. Forecasting runs predict
+  from the end of the training window only.
 - **Features must match the training features,** in names and order. The estimators see plain
   arrays, so a mismatch would score the wrong columns. `predict` refuses it.
 - **Every unit must have complete features at each forecast origin.** A missing value there means
@@ -113,8 +117,9 @@ see.
 ### Output format
 
 Models return per-target xarray arrays, and the manager converts them to views-frames
-PredictionFrames. DataFrame output is not supported. Evaluation supports only the `"standard"`
-evaluation type.
+PredictionFrames. DataFrame output is not supported. The number of evaluation sequences comes
+from views-pipeline-core for the run's evaluation type, so the package supports the evaluation
+types core implements: currently `"standard"` and `"live"`, both with 13 sequences.
 
 ---
 

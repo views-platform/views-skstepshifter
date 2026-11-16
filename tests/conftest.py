@@ -37,6 +37,10 @@ from views_skstepshifter.infrastructure.frames import (
     feature_frame_to_xarray,
 )
 from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
+from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
+from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
+from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 TRAIN = [1, 20]
 TEST = [21, 40]
@@ -156,6 +160,21 @@ def make_config(variant: str, **overrides: Any) -> dict:
     return config
 
 
+VARIANT_CLASSES = {
+    'point_single': SkStepshifterModel,
+    'point_hurdle': SkStepshifterHurdleModel,
+    'dist_single': SkDistributionalStepshifterModel,
+    'dist_hurdle': SkDistributionalHurdleModel,
+}
+
+
+def make_model(variant: str, **overrides: Any) -> SkStepshifterModel:
+    """An unfitted model of the variant, built from its config preset with the
+    preset's declared parameters, as the manager does for single runs."""
+    config = make_config(variant, **overrides)
+    return VARIANT_CLASSES[variant](config, config['parameters'])
+
+
 @pytest.fixture
 def panel() -> pd.DataFrame:
     return make_panel()
@@ -164,11 +183,6 @@ def panel() -> pd.DataFrame:
 @pytest.fixture
 def da(panel: pd.DataFrame) -> xr.DataArray:
     return to_da(panel)
-
-
-@pytest.fixture
-def partitions() -> dict:
-    return {'train': list(TRAIN), 'test': list(TEST)}
 
 
 @pytest.fixture

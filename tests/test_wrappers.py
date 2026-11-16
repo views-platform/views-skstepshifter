@@ -155,15 +155,13 @@ def test_drf_draws_are_seeded_by_random_state():
     )
 
 
-def test_model_rejects_wrong_shape_regressor_output(da, partitions):
+def test_model_rejects_wrong_shape_regressor_output(da):
     """RED: the model's own boundary check — a wrapper/estimator
     returning the wrong draw shape fails loudly rather than producing
     a silently misaligned frame."""
-    from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+    from .conftest import TRAIN, make_model, train_window
 
-    from .conftest import make_config, train_window
-
-    model = SkDistributionalStepshifterModel(make_config('dist_single'), partitions)
+    model = make_model('dist_single')
     model.fit(train_window(da))
 
     class WrongShapeRegressor:
@@ -172,4 +170,4 @@ def test_model_rejects_wrong_shape_regressor_output(da, partitions):
 
     model._models_by_target['y'][1] = WrongShapeRegressor()
     with pytest.raises(ValueError, match='draws with shape'):
-        model.predict(da, 'forecasting')
+        model.predict(da, TRAIN[1])

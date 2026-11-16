@@ -114,6 +114,10 @@ def dataframe_to_feature_frame(
     Returns:
         FeatureFrame: The preprocessed panel as a time-major frame.
     """
+    # TODO: temporary fix. The Gleditsch-Ward country code is an identifier, not a
+    # feature, but many viewser querysets carry it; remove once they no longer do.
+    df = df.drop(columns=['lr_gleditsch_ward'], errors='ignore')
+
     time, unit = df.index.names[0], df.index.names[1]
     independent_variables = [c for c in df.columns if c not in targets]
 

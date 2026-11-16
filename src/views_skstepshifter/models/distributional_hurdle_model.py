@@ -31,8 +31,8 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
     Args:
         config (dict): Merged model config, including ``hurdle_strategy`` and
             ``pred_samples``.
-        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
-            ``test`` month ranges.
+        parameters (dict): Stage keyword arguments, resolved by the manager,
+            in the shape ``{"clf": {...}, "reg": {...}}``.
 
     Methods:
         _predict_step: Predict one forecast step by combining classifier
@@ -41,8 +41,8 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             each unit's event probability.
     """
 
-    def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
-        super().__init__(config, partitioner_dict)
+    def __init__(self, config: dict, parameters: dict):
+        super().__init__(config, parameters)
         self._hurdle_strategy = config['hurdle_strategy']
 
     def _predict_step(
@@ -92,9 +92,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         )
 
         preds_reg = np.asarray(
-            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._config['model_reg']](
-                reg, X.values, self._pred_samples
-            )
+            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](reg, X.values, self._pred_samples)
         )
         if preds_reg.shape != (len(X), self._pred_samples):
             raise ValueError(
@@ -102,7 +100,10 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 f'draws with shape {preds_reg.shape}; expected '
                 f'{(len(X), self._pred_samples)}.'
             )
-        preds_reg = self._enforce_positive_count_predictions(preds_reg, target=target, step=step)
+        preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
+        # Hurdle convention: Hurdle regression stage always predicts positive counts,
+        # zeros are merged in through the classifier in hurdle combination
+        preds_reg = np.maximum(preds_reg, 1)
 
         preds_reg = xr.DataArray(
             data=preds_reg[np.newaxis, :, :],

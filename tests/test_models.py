@@ -1,22 +1,18 @@
 """Model contracts for the four stepshifter variants.
 
 Intent-level tests per ADR-005's tiers: training-data selection,
-rolling-origin geometry, draw semantics, hurdle combination identities,
+forecast-origin geometry, draw semantics, hurdle combination identities,
 seeding, persistence, and loud failures. Assertions target documented
 behavior, never code shape; expectations are analytic (computable from
 the training data), never snapshots.
 
 Models receive a (month, unit, feature) DataArray built through the real
 boundary converters (see ``conftest.to_da``); ``fit`` sees the training
-window only, ``predict`` the full input. Outputs are xarray-native:
-evaluation returns ``{target: [DataArray]}`` (one per rolling-origin
-sequence), forecasting ``{target: DataArray}``. The point variants emit
-``(month_id, level)`` arrays; the distributional variants carry a
-``draws`` axis.
-
-The 13-sequence count is platform-fixed: core's
-``_resolve_evaluation_sequence_number`` returns 13 for the ``standard``
-evaluation type (rolling_origin_stride 12 + current step).
+window only, ``predict`` the full input and one forecast origin. Outputs
+are xarray-native, ``{target: DataArray}`` per origin: the point variants
+emit ``(month_id, level)`` arrays, the distributional variants carry a
+``draws`` axis. Which origins a run predicts from is the manager's
+concern (see test_manager.py).
 """
 
 import pickle
@@ -25,9 +21,6 @@ import numpy as np
 import pytest
 import xarray as xr
 from sklearn.exceptions import NotFittedError
-from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
-from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 from .conftest import (
@@ -37,18 +30,13 @@ from .conftest import (
     TARGET,
     TRAIN,
     VANISH_UNIT,
+    VARIANT_CLASSES,
     make_config,
+    make_model,
     make_panel,
     to_da,
     train_window,
 )
-
-VARIANT_CLASSES = {
-    'point_single': SkStepshifterModel,
-    'point_hurdle': SkStepshifterHurdleModel,
-    'dist_single': SkDistributionalStepshifterModel,
-    'dist_hurdle': SkDistributionalHurdleModel,
-}
 
 
 class FixedPointRegressor:
@@ -72,14 +60,10 @@ class CertainClassifier:
         return np.tile([0.0, 1.0], (len(X), 1))
 
 
-def fit_model(variant, da, partitions, **overrides):
-    model = VARIANT_CLASSES[variant](make_config(variant, **overrides), partitions)
+def fit_model(variant, da, **overrides):
+    model = make_model(variant, **overrides)
     model.fit(train_window(da))
     return model
-
-
-def expected_months(sequence_number):
-    return sorted(TRAIN[1] + sequence_number + step for step in STEPS)
 
 
 def replace_first_step_model(model, variant, value):
@@ -118,7 +102,7 @@ def encoded_da(months, units, features):
     )
 
 
-def test_training_rows_pair_labels_with_lagged_features(partitions):
+def test_training_rows_pair_labels_with_lagged_features():
     """GREEN: each label at month ``t`` is paired with the features of the
     same unit at ``t - step``, the lagged target among them; the first
     ``step`` months provide no labels; a missing label drops its row, and
@@ -128,7 +112,7 @@ def test_training_rows_pair_labels_with_lagged_features(partitions):
     da = encoded_da(months, units, features)
     da.loc[{'month_id': 124, 'country_id': 2, 'feature': 'feat1'}] = np.nan
     da.loc[{'month_id': 125, 'country_id': 3, 'feature': TARGET}] = np.nan
-    model = SkStepshifterModel(make_config('point_single'), partitions)
+    model = make_model('point_single')
     model._time = 'month_id'  # set by fit
 
     step = 2
@@ -148,84 +132,80 @@ def test_training_rows_pair_labels_with_lagged_features(partitions):
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
-def test_calibration_returns_thirteen_diagonal_sequences(variant, da, partitions):
-    """GREEN: each evaluation sequence predicts one DataArray per target,
-    with months ``train_end + sequence + step`` on the time axis and dims
-    (month, unit), plus ``draws`` for the distributional variants;
-    forecasting returns a single DataArray per target (the sequence-0
-    diagonal)."""
-    model = fit_model(variant, da, partitions)
+def test_predict_covers_every_step_from_the_origin(variant, da):
+    """GREEN: predicting from an origin returns one DataArray per target,
+    with months ``origin + step`` on the time axis and dims (month, unit),
+    plus ``draws`` for the distributional variants. Any origin within the
+    input works, not only the end of the training window."""
+    model = fit_model(variant, da)
     expected_dims = ('month_id', 'country_id')
     if variant.startswith('dist_'):
         expected_dims += ('draws',)
-    sequences = model.predict(da, 'calibration')[TARGET]
-    assert len(sequences) == 13
-    for sequence_number, sequence in enumerate(sequences):
-        assert sequence.dims == expected_dims
-        assert sorted(sequence.coords['month_id'].values) == expected_months(sequence_number)
-    forecast = model.predict(da, 'forecasting')[TARGET]
-    assert sorted(forecast.coords['month_id'].values) == expected_months(0)
+    for origin in (TRAIN[1], TRAIN[1] + 12):
+        forecast = model.predict(da, origin)[TARGET]
+        assert forecast.dims == expected_dims
+        assert sorted(forecast.coords['month_id'].values) == [origin + step for step in STEPS]
 
 
 @pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
-def test_distributional_outputs_carry_pred_samples_draws(variant, da, partitions):
+def test_distributional_outputs_carry_pred_samples_draws(variant, da):
     """GREEN: distributional variants emit ``pred_samples`` draws per
     cell."""
-    forecast = fit_model(variant, da, partitions).predict(da, 'forecasting')[TARGET]
+    forecast = fit_model(variant, da).predict(da, TRAIN[1])[TARGET]
     assert forecast.sizes['draws'] == make_config(variant)['pred_samples']
 
 
 @pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
-def test_negative_count_predictions_are_clipped_by_the_model(variant, da, partitions):
+def test_negative_count_predictions_are_clipped_by_the_model(variant, da):
     """RED: the single-stage variants own count support and clip negative
     final predictions before they reach the frame boundary. (Hurdle
     regressor output is raised to 1 instead — see
     ``test_hurdle_positive_stage_is_raised_to_one``.)"""
-    model = fit_model(variant, da, partitions)
+    model = fit_model(variant, da)
     replace_first_step_model(model, variant, -2.0)
     assert (predict_first_step(model, da).values == 0).all()
 
 
 @pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
 @pytest.mark.parametrize('raw_value', [-2.0, 0.0, 0.4])
-def test_hurdle_positive_stage_is_raised_to_one(variant, raw_value, da, partitions):
+def test_hurdle_positive_stage_is_raised_to_one(variant, raw_value, da):
     """RED: the hurdle regressor models ``y | y > 0``, so its output is
     raised to 1 before the stages combine — negative, zero, and
     sub-unit values alike. With a certain classifier (p = 1) the
     combined output equals 1."""
-    model = fit_model(variant, da, partitions)
+    model = fit_model(variant, da)
     replace_first_step_model(model, variant, raw_value)
     assert (predict_first_step(model, da).values == 1).all()
 
 
 @pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
-def test_hurdle_positive_stage_above_floor_is_only_rounded(variant, da, partitions):
+def test_hurdle_positive_stage_above_floor_is_only_rounded(variant, da):
     """GREEN: positive-stage values already above the floor pass through,
     rounded to the nearest integer — the floor never inflates valid output."""
-    model = fit_model(variant, da, partitions)
+    model = fit_model(variant, da)
     replace_first_step_model(model, variant, 3.4)
     assert (predict_first_step(model, da).values == 3).all()
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
-def test_nonfinite_count_predictions_fail_in_the_model(variant, da, partitions):
+def test_nonfinite_count_predictions_fail_in_the_model(variant, da):
     """RED: NaN/Inf estimator output fails with target and step context
     instead of reaching PredictionFrame construction."""
-    model = fit_model(variant, da, partitions)
+    model = fit_model(variant, da)
     replace_first_step_model(model, variant, np.nan)
     with pytest.raises(ValueError, match=f"target '{TARGET}'.*step {STEPS[0]}"):
         predict_first_step(model, da)
 
 
 @pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
-def test_distributional_hurdle_combination(hurdle_strategy, da, partitions):
+def test_distributional_hurdle_combination(hurdle_strategy, da):
     """GREEN: the distributional hurdle emits integer draws clipped to
     zero, with the configured strategy setting the zero structure —
     ``probabilistic`` zeroes each draw independently with probability
     ``p``, ``shares`` keeps exactly ``round(p * n_draws)`` non-zero
     draws per unit."""
-    model = fit_model('dist_hurdle', da, partitions, hurdle_strategy=hurdle_strategy)
-    forecast = model.predict(da, 'forecasting')[TARGET]
+    model = fit_model('dist_hurdle', da, hurdle_strategy=hurdle_strategy)
+    forecast = model.predict(da, TRAIN[1])[TARGET]
     values = forecast.values
     assert np.issubdtype(values.dtype, np.integer)
     assert (values >= 0).all()
@@ -239,7 +219,7 @@ def test_distributional_hurdle_combination(hurdle_strategy, da, partitions):
         assert (values == 0).any()
 
 
-def test_point_hurdle_is_probability_times_positive_count(partitions):
+def test_point_hurdle_is_probability_times_positive_count():
     """GREEN: with feature-blind stages (prior classifier, mean
     regressor) the point hurdle's prediction is exactly
     ``rint(P(y > 0) * max(rint(mean(y | y > 0)), 1))`` per step. The
@@ -253,8 +233,8 @@ def test_point_hurdle_is_probability_times_positive_count(partitions):
     positive = rng.uniform(size=len(panel)) < 0.43
     panel[TARGET] = np.where(positive, rng.choice([1.0, 2.0], size=len(panel), p=[0.6, 0.4]), 0.0)
     da = to_da(panel)
-    model = fit_model('point_hurdle', da, partitions)
-    forecast = model.predict(da, 'forecasting')[TARGET]
+    model = fit_model('point_hurdle', da)
+    forecast = model.predict(da, TRAIN[1])[TARGET]
     for step in STEPS:
         _, y_step = model._prepare_X_y_step(train_window(da), step, TARGET)
         p, mean = (y_step > 0).mean(), y_step[y_step > 0].mean()
@@ -266,12 +246,13 @@ def test_point_hurdle_is_probability_times_positive_count(partitions):
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
-def test_all_outputs_are_non_negative_integers(variant, da, partitions):
+def test_all_outputs_are_non_negative_integers(variant, da):
     """GREEN: every variant's output lies on the count support —
     non-negative integer values, for point predictions as well as
     draws (the package-wide contract in ``_enforce_count_format``)."""
-    for sequence in fit_model(variant, da, partitions).predict(da, 'calibration')[TARGET]:
-        values = sequence.values
+    model = fit_model(variant, da)
+    for origin in range(TRAIN[1], TRAIN[1] + 13):
+        values = model.predict(da, origin)[TARGET].values
         assert (values >= 0).all()
         assert np.array_equal(values, np.rint(values))
 
@@ -285,31 +266,31 @@ def test_count_support_rounds_point_values_half_to_even():
     assert np.array_equal(out, [0.0, 0.0, 0.0, 2.0, 2.0, 3.0])
 
 
-def test_same_seed_reproduces_identical_forecasts(da, partitions):
+def test_same_seed_reproduces_identical_forecasts(da):
     """GREEN: identically-configured fresh instances produce identical
     forecasts — the seeded-rng contract (config-declared seed owns
     estimator pins and combination masks)."""
-    a = fit_model('dist_hurdle', da, partitions)
-    b = fit_model('dist_hurdle', da, partitions)
-    fa = a.predict(da, 'forecasting')[TARGET].values
-    fb = b.predict(da, 'forecasting')[TARGET].values
+    a = fit_model('dist_hurdle', da)
+    b = fit_model('dist_hurdle', da)
+    fa = a.predict(da, TRAIN[1])[TARGET].values
+    fb = b.predict(da, TRAIN[1])[TARGET].values
     assert np.array_equal(fa, fb)
 
 
-def test_predict_time_rng_advances_on_one_instance(da, partitions):
+def test_predict_time_rng_advances_on_one_instance(da):
     """BEIGE: the hurdle-combination rng is created once at construction
     and *advances* across predict calls on the same fitted instance —
     two forecasts from one instance differ in their mask draws. This is
     intended: reproducibility is per-configuration, not per-call. The
     empirical regressor's own bootstrap re-seeds per call, so the draw
     values are stable and only the mask differs."""
-    model = fit_model('dist_hurdle', da, partitions)
-    first = model.predict(da, 'forecasting')[TARGET].values
-    second = model.predict(da, 'forecasting')[TARGET].values
+    model = fit_model('dist_hurdle', da)
+    first = model.predict(da, TRAIN[1])[TARGET].values
+    second = model.predict(da, TRAIN[1])[TARGET].values
     assert not np.array_equal(first, second)
 
 
-def test_ngboost_forecasts_are_owned_by_rng_seed(da, partitions):
+def test_ngboost_forecasts_are_owned_by_rng_seed(da):
     """GREEN: a sampling backend (NGBoost) reproduces identical draws
     under the same ``rng_seed`` and different draws under a different
     one — the config-declared seed reaches the estimator's sampling
@@ -322,74 +303,72 @@ def test_ngboost_forecasts_are_owned_by_rng_seed(da, partitions):
         model = fit_model(
             'dist_hurdle',
             da,
-            partitions,
             model_reg='NGBoostRegressor',
             parameters={'clf': {}, 'reg': {'n_estimators': 5}},
             pred_samples=20,
             rng_seed=seed,
         )
-        return model.predict(da, 'forecasting')[TARGET].values
+        return model.predict(da, TRAIN[1])[TARGET].values
 
     assert np.array_equal(forecast(42, global_seed=0), forecast(42, global_seed=99))
     assert not np.array_equal(forecast(42, global_seed=0), forecast(7, global_seed=0))
 
 
-def test_pickle_roundtrip_reproduces_first_forecast(da, partitions):
+def test_pickle_roundtrip_reproduces_first_forecast(da):
     """GREEN: a pickled model reproduces the first forecast of a same-seed
     fresh instance — the persistence contract the manager's artifacts
     rely on. The model carries no input data, so the forecast is made
     from the input passed to predict."""
-    a = fit_model('dist_hurdle', da, partitions)
+    a = fit_model('dist_hurdle', da)
     loaded = pickle.loads(pickle.dumps(a))
-    b = fit_model('dist_hurdle', da, partitions)
-    fb = b.predict(da, 'forecasting')[TARGET].values
-    fl = loaded.predict(da, 'forecasting')[TARGET].values
+    b = fit_model('dist_hurdle', da)
+    fb = b.predict(da, TRAIN[1])[TARGET].values
+    fl = loaded.predict(da, TRAIN[1])[TARGET].values
     assert np.array_equal(fb, fl)
 
 
-def test_predicted_units_are_last_month_units(partitions):
+def test_predicted_units_are_last_month_units():
     """GREEN: only units present in the panel's last month are predicted —
     a unit that disappeared before the last month is dropped entirely."""
     da = to_da(make_panel(vanish_unit=True))
-    forecast = fit_model('point_single', da, partitions).predict(da, 'forecasting')[TARGET]
+    forecast = fit_model('point_single', da).predict(da, TRAIN[1])[TARGET]
     units = set(forecast.coords['country_id'].values)
     assert VANISH_UNIT not in units
     assert len(units) == N_UNITS - 1
 
 
-def test_missing_features_at_an_origin_fail_loudly(partitions):
+def test_missing_features_at_an_origin_fail_loudly():
     """RED: a unit with missing features at a forecast origin, here because
     it does not exist yet, means the data preparation left a gap — predict
     fails and names the unit instead of dropping it or handing NaN to the
     estimator (some estimators would silently predict from it)."""
     da = to_da(make_panel(late_unit=True))
-    model = fit_model('point_single', da, partitions)
+    model = fit_model('point_single', da)
     with pytest.raises(ValueError, match=rf'Origin {TRAIN[1]}: 1 units .*\[{LATE_UNIT}\]'):
-        model.predict(da, 'forecasting')
+        model.predict(da, TRAIN[1])
 
 
-def test_multi_target_outputs_carry_every_target(partitions):
-    """GREEN: every declared target gets its own DataArray, per
-    sequence for evaluation and per forecast."""
+def test_multi_target_outputs_carry_every_target():
+    """GREEN: every declared target gets its own DataArray from each
+    origin."""
     panel = make_panel()
     panel['y2'] = np.where(panel['feat2'] > 0.0, 7.0, 0.0)
     da = to_da(panel, targets=[TARGET, 'y2'])
-    model = fit_model('point_single', da, partitions, regression_targets=[TARGET, 'y2'])
-    evaluation = model.predict(da, 'calibration')
-    assert set(evaluation) == {TARGET, 'y2'}
-    assert all(len(sequences) == 13 for sequences in evaluation.values())
-    assert set(model.predict(da, 'forecasting')) == {TARGET, 'y2'}
+    model = fit_model('point_single', da, regression_targets=[TARGET, 'y2'])
+    forecast = model.predict(da, TRAIN[1])
+    assert set(forecast) == {TARGET, 'y2'}
+    assert forecast['y2'].sizes == forecast[TARGET].sizes
 
 
-def test_single_step_configuration(da, partitions):
+def test_single_step_configuration(da):
     """BEIGE: a one-step configuration predicts exactly its declared
     horizon."""
-    model = fit_model('point_single', da, partitions, steps=[2])
-    forecast = model.predict(da, 'forecasting')[TARGET]
+    model = fit_model('point_single', da, steps=[2])
+    forecast = model.predict(da, TRAIN[1])[TARGET]
     assert sorted(forecast.coords['month_id'].values) == [TRAIN[1] + 2]
 
 
-def test_hurdle_classifier_random_state_is_pinned(da, partitions):
+def test_hurdle_classifier_random_state_is_pinned(da):
     """GREEN: both hurdle stages are seeded from the config-declared
     rng_seed whenever the estimator accepts a random_state (the
     dummies accept none and pass through untouched — that capability
@@ -397,7 +376,6 @@ def test_hurdle_classifier_random_state_is_pinned(da, partitions):
     model = fit_model(
         'point_hurdle',
         da,
-        partitions,
         model_clf='RandomForestClassifier',
         model_reg='RandomForestRegressor',
         parameters={'clf': {'n_estimators': 2}, 'reg': {'n_estimators': 2}},
@@ -407,47 +385,39 @@ def test_hurdle_classifier_random_state_is_pinned(da, partitions):
     assert reg.get_params()['random_state'] == 42
 
 
-def test_unfitted_predict_raises_not_fitted(da, partitions):
+def test_unfitted_predict_raises_not_fitted(da):
     """RED: predict before fit fails loudly with sklearn's
     NotFittedError."""
-    model = SkStepshifterModel(make_config('point_single'), partitions)
+    model = make_model('point_single')
     with pytest.raises(NotFittedError):
-        model.predict(da, 'calibration')
+        model.predict(da, TRAIN[1])
 
 
 @pytest.mark.parametrize('change', ['reordered', 'missing'])
-def test_predict_rejects_features_that_differ_from_training(change, da, partitions):
+def test_predict_rejects_features_that_differ_from_training(change, da):
     """RED: the estimators see plain arrays, so an input whose features
     differ from the training features in names or order would be scored
     against the wrong columns — predict refuses it instead."""
-    model = fit_model('point_single', da, partitions)
+    model = fit_model('point_single', da)
     features = list(da['feature'].values)
     changed = features[::-1] if change == 'reordered' else features[1:]
     with pytest.raises(ValueError, match='differ from the features the model was fit on'):
-        model.predict(da.sel(feature=changed), 'forecasting')
+        model.predict(da.sel(feature=changed), TRAIN[1])
 
 
-def test_nonstandard_eval_type_is_rejected(da, partitions):
-    """RED: the evaluation path rejects anything but the standard
-    evaluation type."""
-    model = fit_model('point_single', da, partitions)
-    with pytest.raises(ValueError, match='standard'):
-        model.predict(da, 'calibration', eval_type='complete')
-
-
-def test_too_few_training_rows_fail_loudly(partitions):
+def test_too_few_training_rows_fail_loudly():
     """RED: a step whose training window leaves fewer complete rows than
     the fit guardrail requires fails loudly instead of fitting on a
     sliver of data."""
     da = to_da(make_panel(n_units=50))
     with pytest.raises(ValueError, match='fewer than .* training rows'):
-        fit_model('point_single', da, partitions)
+        fit_model('point_single', da)
 
 
-def test_too_few_positive_observations_fail_loudly(panel, partitions):
+def test_too_few_positive_observations_fail_loudly(panel):
     """RED: a training window with too few positive targets leaves the
     hurdle's positive stage without data to fit on — the fit fails
     loudly instead of silently."""
     da = to_da(panel.assign(**{TARGET: 0.0}))
     with pytest.raises(ValueError, match='Fewer than .* positive training observations'):
-        fit_model('point_hurdle', da, partitions)
+        fit_model('point_hurdle', da)

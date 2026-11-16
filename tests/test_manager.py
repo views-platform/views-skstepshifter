@@ -26,7 +26,7 @@ from views_skstepshifter.models.distributional_model import SkDistributionalStep
 from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
-from .conftest import TARGET, TEST, TRAIN, make_config, make_panel, train_window
+from .conftest import STEPS, TARGET, TRAIN, make_model, make_panel, train_window
 
 ROUTED_CLASSES = {
     'point_single': (SkStepshifterModel, (False, False)),
@@ -56,24 +56,24 @@ def save_frame_cache(manager, panel, tmp_path):
 
 
 @pytest.mark.parametrize('variant', ROUTED_CLASSES)
-def test_routing_selects_class_and_flags(variant, make_manager, partitions):
+def test_routing_selects_class_and_flags(variant, make_manager):
     """GREEN: the algorithm value routes to the variant's model class
     with the hurdle/distributional flags the routing computes."""
     expected_class, expected_flags = ROUTED_CLASSES[variant]
     manager = make_manager(variant)
     assert (manager._is_hurdle, manager._is_distributional) == expected_flags
-    model = manager._get_model(partitions)
+    model = manager._get_model(manager._resolve_parameters())
     assert type(model) is expected_class
 
 
 @pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
-def test_single_stage_injection_preserves_config(variant, make_manager, partitions):
+def test_single_stage_injection_preserves_config(variant, make_manager):
     """RED (pin): single-stage variants inject ``model_reg`` from the
     algorithm value into the *full* config — steps, targets and
     parameters must survive. The origin stepshifter manager replaces
     the whole config dict here; that clobbering bug must never return."""
     manager = make_manager(variant)
-    model = manager._get_model(partitions)
+    model = manager._get_model(manager._resolve_parameters())
     assert manager.configs['steps'] == [1, 3]
     assert manager.configs['regression_targets'] == [TARGET]
     assert model.steps == [1, 3]
@@ -95,11 +95,9 @@ def test_manager_requires_prediction_frame_format(make_manager, meta_override):
 
 def test_resolve_parameters_is_noop_for_single_runs(make_manager):
     """GREEN: single runs carry the declared parameter shape — the
-    manager must not reshape it."""
+    manager passes it on unchanged."""
     manager = make_manager('point_hurdle')
-    before = dict(manager.configs['parameters'])
-    manager._resolve_parameters()
-    assert manager.configs['parameters'] == before
+    assert manager._resolve_parameters() == manager.configs['parameters']
 
 
 def test_sweep_hurdle_points_flatten_to_stage_kwargs(make_manager):
@@ -109,8 +107,7 @@ def test_sweep_hurdle_points_flatten_to_stage_kwargs(make_manager):
     manager = make_manager(
         'dist_hurdle', sweep=True, extra_configs={'clf_n_estimators': 3, 'reg_num_trees': 50}
     )
-    manager._resolve_parameters()
-    assert manager.configs['parameters'] == {
+    assert manager._resolve_parameters() == {
         'clf': {'n_estimators': 3},
         'reg': {'num_trees': 50},
     }
@@ -120,8 +117,7 @@ def test_sweep_single_stage_points_flatten_to_flat_kwargs(make_manager):
     """GREEN: single-stage sweep points arrive as reg_*-prefixed keys
     and resolve to the flat estimator kwargs."""
     manager = make_manager('dist_single', sweep=True, extra_configs={'reg_n_estimators': 7})
-    manager._resolve_parameters()
-    assert manager.configs['parameters'] == {'n_estimators': 7}
+    assert manager._resolve_parameters() == {'n_estimators': 7}
 
 
 def test_validation_precedes_parameter_resolution(make_manager):
@@ -186,7 +182,7 @@ def test_fit_sees_only_the_training_window(make_manager, panel):
         )
         write_cache(manager, panel)
         model = manager._train_model_artifact()
-        return model.predict(manager._load_da(), 'forecasting')[TARGET].values
+        return model.predict(manager._load_da(), TRAIN[1])[TARGET].values
 
     poisoned = panel.copy()
     after_train = poisoned.index.get_level_values('month_id') > TRAIN[1]
@@ -227,7 +223,7 @@ def manager_with_artifact(make_manager, da, panel):
     pickled into its artifacts directory."""
     manager = make_manager('point_single')
     write_cache(manager, panel)
-    model = SkStepshifterModel(make_config('point_single'), {'train': TRAIN, 'test': TEST})
+    model = make_model('point_single')
     model.fit(train_window(da))
     artifact = Path(manager._model_path.artifacts) / 'test_model_20240101_120000.pkl'
     with open(artifact, 'wb') as f:
@@ -253,6 +249,18 @@ def test_evaluate_model_artifact_returns_prediction_frames(manager_with_artifact
     assert pf.metadata.model == 'test_model'
     assert pf.metadata.run_type == 'calibration'
     assert pf.metadata.seed == 42
+
+
+def test_evaluation_predicts_from_thirteen_rolling_origins(manager_with_artifact):
+    """GREEN: evaluation predicts from one origin per rolling-origin
+    sequence — 13 for the ``standard`` type, as core resolves it — starting
+    at the end of the training window, so sequence ``i`` covers the months
+    ``train_end + i + step``."""
+    frames = manager_with_artifact._evaluate_model_artifact('standard', '')
+    assert len(frames[TARGET]) == 13
+    for sequence_number, pf in enumerate(frames[TARGET]):
+        months = sorted(np.unique(pf.identifiers['time']).tolist())
+        assert months == [TRAIN[1] + sequence_number + step for step in STEPS]
 
 
 def test_evaluate_model_artifact_defaults_to_latest(manager_with_artifact):
@@ -285,10 +293,10 @@ def test_missing_artifact_fails_before_data_is_loaded(make_manager):
     load_da.assert_not_called()
 
 
-def test_evaluate_sweep_returns_prediction_frames(make_manager, da, panel, partitions):
+def test_evaluate_sweep_returns_prediction_frames(make_manager, da, panel):
     """GREEN: the sweep evaluation path returns the ADR-042 contract
     shape, converted through the same boundary as the artifact paths."""
-    model = SkStepshifterModel(make_config('point_single'), partitions)
+    model = make_model('point_single')
     model.fit(train_window(da))
     manager = make_manager('point_single', sweep=True)
     write_cache(manager, panel)
@@ -315,7 +323,7 @@ def test_real_scaffold_manager_smoke(scaffold):
     try:
         manager = SkStepshifterManager(ModelPathManager('quiet_probe'))
         assert (manager._is_hurdle, manager._is_distributional) == (True, True)
-        model = manager._get_model({'train': TRAIN, 'test': [21, 40]})
+        model = manager._get_model(manager.configs['parameters'])
         assert type(model) is SkDistributionalHurdleModel
         assert model._steps == [1, 3]
         assert model._rng_seed == 42

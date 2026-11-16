@@ -24,29 +24,27 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
     ``SkStepshifterModel``.
 
     Args:
-        config (dict): Merged model config, with ``model_clf``, ``model_reg``
-            and ``parameters`` split into ``clf`` and ``reg``.
-        partitioner_dict (dict[str, list[int]]): The run's ``train`` and
-            ``test`` month ranges.
+        config (dict): Merged model config, with ``model_clf`` and
+            ``model_reg``.
+        parameters (dict): Stage keyword arguments, resolved by the manager,
+            in the shape ``{"clf": {...}, "reg": {...}}``.
 
     Methods:
         _resolve_clf_model: Return the estimator class for a classifier
             name.
-        _enforce_positive_count_predictions: Validate regression-stage
-            predictions and convert them to positive integer counts.
         _fit_by_step: Fit the classifier and the regressor for each
             forecast step of a target.
         _predict_step: Predict one forecast step as the event probability
             times the predicted count.
     """
 
-    def __init__(self, config: dict, partitioner_dict: dict[str, list[int]]):
-        super().__init__(config, partitioner_dict)
-        params = config['parameters']
-        self._clf_params = params['clf']
-        self._reg_params = params['reg']
+    def __init__(self, config: dict, parameters: dict):
+        super().__init__(config, parameters)
+        # overwrite standard single dict reg_params
+        self._clf_params = parameters['clf']
+        self._reg_params = parameters['reg']
 
-        self._clf = self._resolve_clf_model(self._config['model_clf'])
+        self._clf = self._resolve_clf_model(config['model_clf'])
 
     def _resolve_clf_model(self, func_name: str) -> type:
         """Return the estimator class for a classifier name.
@@ -86,29 +84,6 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
                     f'Model {func_name} is not a valid classifier model or is not supported now. '
                     f'Change the model in the config file.'
                 )
-
-    def _enforce_positive_count_predictions(
-        self, predictions: np.ndarray, *, target: str, step: int
-    ) -> np.ndarray:
-        """Validate regression-stage predictions and convert them to positive integer counts.
-
-        The regressor estimates the count given that a unit has events, so
-        its output is rounded and raised to at least 1. Zeros come only
-        from the classifier. Both hurdle variants apply this before
-        combining the two stages.
-
-        Args:
-            predictions (np.ndarray): Regressor predictions or draws.
-            target (str): Target name, for error messages.
-            step (int): Forecast step, for error messages.
-
-        Returns:
-            np.ndarray: The predictions as integers of at least 1.
-        """
-        # Hurdle convention: Hurdle regression stage always predicts positive counts,
-        # zeros are merged in through the classifier in hurdle combination
-        counts = self._enforce_count_format(predictions, target=target, step=step)
-        return np.maximum(counts, 1)
 
     def _fit_by_step(
         self, da: xr.DataArray, target: str, pos_threshold: int = 1000
@@ -180,8 +155,13 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         clf, reg = self._models_by_target[target][step]
 
         preds_clf = np.asarray(clf.predict_proba(X.values)[:, 1])
+
         preds_reg = np.asarray(reg.predict(X.values))
-        preds_reg = self._enforce_positive_count_predictions(preds_reg, target=target, step=step)
+        preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
+        # Hurdle convention: Hurdle regression stage always predicts positive counts,
+        # zeros are merged in through the classifier in hurdle combination
+        preds_reg = np.maximum(preds_reg, 1)
+
         preds = preds_clf * preds_reg
         if preds.shape != (len(X),):
             raise ValueError(
