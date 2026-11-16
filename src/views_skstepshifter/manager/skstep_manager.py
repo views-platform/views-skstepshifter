@@ -14,6 +14,7 @@ from views_pipeline_core.modules.dataloaders.datafactory_contract import (
 from views_skstepshifter.infrastructure.frames import (
     dataframe_to_feature_frame,
     feature_frame_to_xarray,
+    impute_training_data,
     xarray_to_prediction_frame,
 )
 from views_skstepshifter.infrastructure.validation import (
@@ -34,7 +35,7 @@ class SkStepshifterManager(ForecastingModelManager):
     Extends the views-pipeline-core manager with the package-specific
     steps. It selects the model class from the config, rebuilds sweep
     parameters into the shape the models expect, loads the input data,
-    orchestrates the prediction run(s), saves and loads model artifacts, 
+    orchestrates the prediction run(s), saves and loads model artifacts,
     and converts model output into PredictionFrames. The models themselves
     do not depend on the run type or on whether a sweep is running.
 
@@ -96,12 +97,14 @@ class SkStepshifterManager(ForecastingModelManager):
         """Load the run's input data as a (month, unit, feature) DataArray.
 
         Handles both viewser and datafactory input. Both formats end up as one FeatureFrame:
-        DataFrame inputs are preprocessed and converted, FeatureFrame inputs are memory-mapped
-        from the frame cache. The result is stored as an attribute for the rest of the run.
+        DataFrame inputs are converted to the complete grid, FeatureFrame inputs are
+        memory-mapped from the frame cache. Feature gaps in either are then filled with
+        training-period medians. The result is stored as an attribute for the rest of the run.
 
         Raises:
-            ValueError: If the run's data format is not supported, or a
-                target is missing from the input columns.
+            ValueError: If the run's data format is not supported, a target is
+                missing from the input columns, or a feature with gaps has no
+                observed value in the training period.
         """
 
         if self._da is not None:
@@ -111,8 +114,6 @@ class SkStepshifterManager(ForecastingModelManager):
             ff = dataframe_to_feature_frame(
                 read_dataframe(self._get_cached_data_path()),
                 level=self.configs['level'],
-                targets=self.configs['regression_targets'],
-                train_end=self._data_loader.partition_dict['train'][1],
             )
         elif self._data_format == DATA_FORMAT_FEATURE_FRAME:
             ff = FeatureFrame.load(self._get_cached_frame_path(), mmap=True)
@@ -127,7 +128,12 @@ class SkStepshifterManager(ForecastingModelManager):
                 f'{list(ff.feature_names)}; the input must carry them as columns.'
             )
 
-        self._da = feature_frame_to_xarray(ff)
+        da = feature_frame_to_xarray(ff)
+        self._da = impute_training_data(
+            da,
+            targets=self.configs['regression_targets'],
+            train_end=self._data_loader.partition_dict['train'][1],
+        )
         return self._da
 
     def _prediction_frames(self, predictions: dict) -> dict:

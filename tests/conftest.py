@@ -35,6 +35,7 @@ from views_pipeline_core.managers.model import ModelPathManager
 from views_skstepshifter.infrastructure.frames import (
     dataframe_to_feature_frame,
     feature_frame_to_xarray,
+    impute_training_data,
 )
 from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
 from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
@@ -104,11 +105,11 @@ def make_panel(
 
 
 def to_da(panel: pd.DataFrame, targets: list[str] | None = None) -> xr.DataArray:
-    """Convert a panel into the model input through the real boundary converters."""
-    ff = dataframe_to_feature_frame(
-        panel, level='cm', targets=targets or [TARGET], train_end=TRAIN[1]
-    )
-    return feature_frame_to_xarray(ff)
+    """Convert a panel into the model input through the real boundary steps,
+    in the order the manager applies them."""
+    ff = dataframe_to_feature_frame(panel, level='cm')
+    da = feature_frame_to_xarray(ff)
+    return impute_training_data(da, targets=targets or [TARGET], train_end=TRAIN[1])
 
 
 def train_window(da: xr.DataArray) -> xr.DataArray:

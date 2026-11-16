@@ -198,7 +198,7 @@ Models rely on xarray DataArrays for data selection to ensure better auditabilit
 
 **Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, pred_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
 
-**Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats.
+**Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats and the imputation of feature gaps.
 
 The conventions the package commits to (integer outputs, hurdle split, seeding, how draws may be used, how input data is prepared) and its known limitations are collected in [conventions and limitations](docs/conventions_limitations.md).
 

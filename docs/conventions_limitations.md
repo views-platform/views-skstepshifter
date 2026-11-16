@@ -81,15 +81,19 @@ datafactory (a queryset descriptor with `data_format: "feature_frame"`). The man
 into one FeatureFrame and then into a (month, unit, feature) DataArray, which is all the models
 see.
 
-- **FeatureFrame input is used as delivered.** It is already a complete grid; nothing is
-  imputed or filtered.
-- **DataFrame input is prepared at the boundary,** before the models see it:
-  - Only units present in the last month of the panel are modelled.
-  - Missing feature values are filled with each feature's median over the training period only,
-    so months after the training window never shape the fill.
-  - Targets are never imputed. A missing target stays missing and never becomes a label.
-  - Unit-months absent from the input, such as those before a country existed, are added as
-    missing values. They have no made-up history and drop out of training.
+- **DataFrame input is completed to the full grid.** Only units present in the last month of the
+  panel are modelled, and unit-months absent from the input, such as those before a country
+  existed, are added as missing values. FeatureFrame input already is a complete grid.
+- **Feature gaps are filled with training-period medians, for both input formats.** Each
+  feature's median over the training period only fills its missing values, so months after the
+  training window never shape the fill. A feature with gaps but no observed value in the training
+  period raises an error: the data selection needs adjusting.
+- **Targets are never imputed.** A missing target stays missing and never becomes a label.
+  Because targets also enter as lagged features, rows built on a unit-month without a target,
+  such as those before a country existed, still drop out of training, although their other
+  features are filled.
+- **Memory:** a memory-mapped FeatureFrame stays mapped only if no feature has gaps; filling
+  makes an in-memory copy.
 - Targets are not transformed: the models see raw counts and return raw counts.
 
 ### Training data
@@ -110,8 +114,9 @@ see.
   from the end of the training window only.
 - **Features must match the training features,** in names and order. The estimators see plain
   arrays, so a mismatch would score the wrong columns. `predict` refuses it.
-- **Every unit must have complete features at each forecast origin.** A missing value there means
-  the data preparation left a gap, so `predict` fails and names the units, rather than dropping
+- **Every unit must have complete features at each forecast origin.** Feature gaps are filled
+  before the models see the data, so a missing value there is a missing target, e.g. a unit that
+  does not exist yet at the origin. `predict` fails and names the units, rather than dropping
   them or passing NaN to the estimator, which some estimators would silently predict from.
 
 ### Output format
@@ -140,6 +145,10 @@ types core implements: currently `"standard"` and `"live"`, both with 13 sequenc
 - **Artifacts carry no input data.** Evaluating or forecasting with a saved model reads the
   current data cache. If the cache has been refreshed since training, the same artifact gives
   different predictions; if its features have changed, `predict` refuses it.
-- **Datafactory fills are zeros.** The datafactory fills gaps in its sources with zeros, which
-  cannot be told apart from observed zeros in the FeatureFrame. Since FeatureFrame input is used
-  as delivered, the models treat them as observed.
+- **Datafactory gaps differ by source.** Some datafactory features fill gaps with zeros, which
+  cannot be told apart from observed zeros, so the models treat them as observed. V-Dem features
+  instead arrive with missing values, which the median imputation fills. They cover grid cells
+  through a fixed, present-day crosswalk from country to cell. Cells without a V-Dem country
+  (e.g. Western Sahara) are missing in every month, and cells of countries that V-Dem codes only
+  later (e.g. South Sudan from 2011) are missing before then, although they belonged to another
+  country.

@@ -7,9 +7,10 @@ Identifier order is C-order over ``(month_id, level)``. The frames
 constructed here must satisfy views-frames' own published conformance
 suite — the same contract every consumer re-checks in CI.
 
-Input side: DataFrame inputs are preprocessed into FeatureFrames, and
-FeatureFrames are reshaped into the (month, unit, feature) DataArray the
-models receive.
+Input side: DataFrame inputs are converted to FeatureFrames on the
+complete (time, unit) grid, FeatureFrames are reshaped into the
+(month, unit, feature) DataArray the models receive, and feature gaps are
+filled with training-period medians.
 """
 
 import numpy as np
@@ -21,6 +22,7 @@ from views_frames.conformance import assert_frame_contract
 from views_skstepshifter.infrastructure.frames import (
     dataframe_to_feature_frame,
     feature_frame_to_xarray,
+    impute_training_data,
     xarray_to_prediction_frame,
 )
 
@@ -132,36 +134,22 @@ def small_panel():
 
 
 def converted_small_panel(df=None):
-    ff = dataframe_to_feature_frame(
-        small_panel() if df is None else df, level='cm', targets=['y'], train_end=2
-    )
+    ff = dataframe_to_feature_frame(small_panel() if df is None else df, level='cm')
     return feature_frame_to_xarray(ff)
 
 
-def test_feature_gaps_are_filled_with_training_period_medians():
-    """GREEN: missing feature values, in the training and the test period
-    alike, are filled with the feature's median over the training period
-    only — test-period values never shape the fill (no leakage)."""
-    da = converted_small_panel()
-    feat = da.sel(feature='feat')
-    assert feat.sel(month_id=2, country_id=10).item() == 3.0
-    assert feat.sel(month_id=4, country_id=10).item() == 3.0
+def imputed_small_panel():
+    return impute_training_data(converted_small_panel(), targets=['y'], train_end=2)
 
 
-def test_targets_are_never_imputed():
-    """GREEN: a missing target stays missing, so it can never become a
-    made-up training label."""
-    da = converted_small_panel()
-    assert np.isnan(da.sel(month_id=3, country_id=10, feature='y').item())
-
-
-def test_months_before_a_unit_appears_stay_missing():
-    """GREEN: the frame is completed to the full (time, unit) grid, and the
-    added unit-months stay entirely missing — features included, so the
-    unit has no made-up history before it exists."""
+def test_months_before_a_unit_appears_are_added_as_missing():
+    """GREEN: the DataFrame converter completes the frame to the full
+    (time, unit) grid, and the added unit-months are entirely missing; it
+    fills nothing itself."""
     da = converted_small_panel()
     assert da.sizes == {'month_id': 4, 'country_id': 2, 'feature': 2}
     assert np.isnan(da.sel(month_id=1, country_id=20).values).all()
+    assert np.isnan(da.sel(month_id=2, country_id=10, feature='feat').item())
 
 
 def test_only_last_month_units_are_kept():
@@ -176,6 +164,48 @@ def test_row_order_of_the_input_does_not_matter():
     because nothing guarantees a cached DataFrame arrives sorted."""
     shuffled = small_panel().sample(frac=1, random_state=0)
     assert converted_small_panel(shuffled).identical(converted_small_panel())
+
+
+def test_feature_gaps_are_filled_with_training_period_medians():
+    """GREEN: missing feature values, in the training and the test period
+    alike, are filled with the feature's median over the training period
+    only — test-period values never shape the fill (no leakage)."""
+    feat = imputed_small_panel().sel(feature='feat')
+    assert feat.sel(month_id=2, country_id=10).item() == 3.0
+    assert feat.sel(month_id=4, country_id=10).item() == 3.0
+
+
+def test_targets_are_never_imputed():
+    """GREEN: a missing target stays missing, so it can never become a
+    made-up training label. That includes the months before a unit
+    exists: their features are filled, but the missing target, which also
+    enters as a lagged feature, keeps those rows out of training."""
+    da = imputed_small_panel()
+    assert np.isnan(da.sel(month_id=3, country_id=10, feature='y').item())
+    assert np.isnan(da.sel(month_id=1, country_id=20, feature='y').item())
+    assert da.sel(month_id=1, country_id=20, feature='feat').item() == 3.0
+
+
+def test_feature_without_training_values_fails_loudly():
+    """RED: a feature with gaps but no observed value in the training
+    period has no median to fill with — the data selection needs
+    adjusting, so imputation refuses instead of guessing."""
+    df = small_panel()
+    df.loc[df.index.get_level_values('month_id') <= 2, 'feat'] = np.nan
+    with pytest.raises(ValueError, match=r"\['feat'\] have no observed value up to month 2"):
+        impute_training_data(converted_small_panel(df), targets=['y'], train_end=2)
+
+
+def test_input_without_feature_gaps_is_returned_unchanged():
+    """GREEN: with nothing to fill, the input array itself comes back, so a
+    memory-mapped frame stays mapped instead of being copied into memory.
+    Gaps in targets alone do not count."""
+    df = small_panel()
+    df.loc[(1, 20), :] = [1.0, 0.0]  # complete the grid
+    df['feat'] = 1.0
+    da = converted_small_panel(df)
+    assert np.isnan(da.sel(feature='y').values).any()
+    assert impute_training_data(da, targets=['y'], train_end=2) is da
 
 
 def encoded_feature_frame():

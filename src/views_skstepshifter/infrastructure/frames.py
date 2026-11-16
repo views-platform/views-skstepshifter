@@ -1,9 +1,10 @@
 """Conversion between the platform's data formats and the models' xarray arrays.
 
 The models work with xarray, while views-frames is the platform's
-exchange format. On the input side, DataFrame inputs are preprocessed
-and converted to FeatureFrames, and FeatureFrames are reshaped into the
-DataArray the models receive. On the output side, model arrays become
+exchange format. On the input side, DataFrame inputs are converted to
+FeatureFrames on the complete (time, unit) grid, FeatureFrames are
+reshaped into the DataArray the models receive, and feature gaps are
+filled with training-period medians. On the output side, model arrays become
 PredictionFrames. Frame-specific details, such as the sample axis that
 every PredictionFrame has, are handled here so the models do not need to
 know about them.
@@ -89,47 +90,33 @@ def xarray_to_prediction_frame(
     )
 
 
-def dataframe_to_feature_frame(
-    df: pd.DataFrame,
-    level: str,
-    targets: list[str],
-    train_end: int,
-) -> FeatureFrame:
-    """Preprocess a DataFrame input and convert it to a FeatureFrame.
+def dataframe_to_feature_frame(df: pd.DataFrame, level: str) -> FeatureFrame:
+    """Convert a DataFrame input to a FeatureFrame on the complete (time, unit) grid.
 
-    Only units present in the panel's last month are modelled. Missing
-    feature values are filled with each feature's median over the training
-    period; targets are not imputed. Months in which a unit does not appear
-    in the input, such as those before a country existed, are added as
-    missing values, so the frame is a complete (time, unit) grid.
+    Only units present in the panel's last month are modelled. Months in
+    which such a unit does not appear in the input, such as those before a
+    country existed, are added as missing values, so the frame is a
+    complete grid like a datafactory FeatureFrame. Missing values are not
+    filled here; see ``impute_training_data``.
 
     Args:
         df (pd.DataFrame): Panel indexed by (time, unit), with features and
             targets as columns.
         level (str): Platform level key, e.g. ``"cm"``.
-        targets (list[str]): Target columns, excluded from imputation.
-        train_end (int): Last month of the training period; the imputation
-            medians are computed up to and including this month.
 
     Returns:
-        FeatureFrame: The preprocessed panel as a time-major frame.
+        FeatureFrame: The panel as a time-major frame.
     """
     # TODO: temporary fix. The Gleditsch-Ward country code is an identifier, not a
     # feature, but many viewser querysets carry it; remove once they no longer do.
     df = df.drop(columns=['lr_gleditsch_ward'], errors='ignore')
 
     time, unit = df.index.names[0], df.index.names[1]
-    independent_variables = [c for c in df.columns if c not in targets]
 
     df = df.sort_index()
     last_month_id = df.index.get_level_values(time).max()
     existing_country_ids = df.loc[last_month_id].index.unique()
     df = df.loc[df.index.get_level_values(unit).isin(existing_country_ids)]
-
-    # Imputation for missing feature values, with medians from the training period
-    impute_index = df.loc[slice(None, train_end)].index
-    imputer = SimpleImputer(strategy='median').fit(df.loc[impute_index, independent_variables])
-    df[independent_variables] = imputer.transform(df[independent_variables])
 
     # full combination of time and unit filled with NAs
     months = df.index.get_level_values(time).unique()
@@ -173,3 +160,61 @@ def feature_frame_to_xarray(ff: FeatureFrame) -> xr.DataArray:
         dims=('month_id', entity_column, 'feature'),
         coords={'month_id': months, entity_column: units, 'feature': ff.feature_names},
     )
+
+
+def impute_training_data(da: xr.DataArray, targets: list[str], train_end: int) -> xr.DataArray:
+    """Fill missing feature values with each feature's median over the training period.
+
+    Both input formats pass through this step, so DataFrame and FeatureFrame
+    input are imputed by the same rule. Only the training period shapes the
+    medians, so later months never leak into the fill. Targets are never
+    imputed: a missing target stays missing and never becomes a label, and
+    because targets also enter as lagged features, rows built on a unit-month
+    without a target still drop out of training. When no feature has a gap,
+    the input is returned as is, so a memory-mapped array stays mapped;
+    otherwise the result is an in-memory copy.
+
+    Args:
+        da (xr.DataArray): Input data with dims (month, unit, feature).
+        targets (list[str]): Target features, excluded from imputation.
+        train_end (int): Last month of the training period; the medians are
+            computed up to and including this month.
+
+    Returns:
+        xr.DataArray: The input with its feature gaps filled.
+
+    Raises:
+        ValueError: If a feature with gaps has no observed value in the
+            training period, so it has no median to fill with.
+    """
+    time = da.dims[0]
+    gap_features = [
+        name
+        for name in da['feature'].values
+        if name not in targets and np.isnan(da.sel(feature=name).values).any()
+    ]
+    if not gap_features:
+        return da
+
+    gaps = da.sel(feature=gap_features)
+    train_rows = gaps.sel({time: slice(None, train_end)}).values.reshape(-1, len(gap_features))
+
+    never_observed = [
+        name for name, column in zip(gap_features, train_rows.T) if np.isnan(column).all()
+    ]
+    if never_observed:
+        raise ValueError(
+            f'Features {never_observed} have no observed value up to month {train_end}, '
+            f'so they have no median to fill with; adjust the data selection.'
+        )
+
+    imputer = SimpleImputer(strategy='median').fit(train_rows)
+    filled = imputer.transform(gaps.values.reshape(-1, len(gap_features)))
+    logger.info(
+        f'Filled {int(np.isnan(gaps.values).sum())} missing values in {gap_features} '
+        f'with training-period medians.'
+    )
+
+    imputed = da.copy()
+    imputed.loc[{'feature': gap_features}] = filled.reshape(gaps.shape)
+    return imputed

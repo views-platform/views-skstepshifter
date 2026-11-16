@@ -105,7 +105,7 @@ class SkStepshifterModel(BaseEstimator):
                 f"Predictions for target '{target}' at step {step} contain NaN or infinity."
             )
 
-        return np.rint(np.clip(predictions, 0, None))
+        return np.rint(np.clip(predictions, 0, None)).astype(np.int32)
 
     def _resolve_reg_model(self, func_name: str) -> type:
         """Return the estimator class for a point regressor name.

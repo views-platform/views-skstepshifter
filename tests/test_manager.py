@@ -217,6 +217,23 @@ def test_feature_frame_input_loads_like_dataframe_input(make_manager, tmp_path):
     xr.testing.assert_identical(from_frame._load_da(), from_dataframe._load_da())
 
 
+def test_feature_frame_input_is_imputed_like_dataframe_input(make_manager, tmp_path):
+    """GREEN: feature gaps in datafactory FeatureFrame input are filled with
+    training-period medians as well — both input formats pass through the
+    same imputation step."""
+    panel = make_panel(feature_nan=False)
+    gap = (TRAIN[1] + 5, 10)  # a test-period cell, filled from training months only
+    panel.loc[gap, 'feat2'] = np.nan
+    manager = make_manager('point_single')
+    save_frame_cache(manager, panel, tmp_path)
+
+    da = manager._load_da()
+
+    train_values = panel.loc[panel.index.get_level_values('month_id') <= TRAIN[1], 'feat2']
+    filled = da.sel(month_id=gap[0], country_id=gap[1], feature='feat2').item()
+    assert np.isclose(filled, np.median(train_values.to_numpy(dtype=np.float32)))
+
+
 @pytest.fixture
 def manager_with_artifact(make_manager, da, panel):
     """A manager with cached input data and a real fitted point model
