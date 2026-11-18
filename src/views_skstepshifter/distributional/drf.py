@@ -204,7 +204,7 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         # numpy2ri's rpy2py would deep-convert the whole forest list into a
         # Python NamedList of numpy arrays (hundreds of thousands of small
         # arrays), which predict() then converts back to R element by
-        # element on every call — massively expensive. Keeping the object a 
+        # element on every call — massively expensive. Keeping the object a
         # thin R-side reference makes the pass-through conversion-free.
         with ro.default_converter.context():
             self.r_fit_object = drf_r_package.drf(X_r, y_r, **params_r)

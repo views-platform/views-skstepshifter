@@ -3,8 +3,8 @@ import logging
 import pickle
 from typing import Any
 
-from tqdm import tqdm
 import xarray as xr
+from tqdm import tqdm
 from views_frames import FeatureFrame, FrameMetadata, PredictionFrame
 from views_pipeline_core.files.utils import generate_model_file_name, read_dataframe
 from views_pipeline_core.managers.model import ForecastingModelManager, ModelPathManager
@@ -233,12 +233,12 @@ class SkStepshifterManager(ForecastingModelManager):
         """Save a fitted model as a gzip-compressed pickle for the run type."""
         filename = generate_model_file_name(self.configs['run_type'], file_extension='.pkl')
         try:
-            with gzip.open(self._model_path.artifacts / filename,
-                           'wb', compresslevel=2) as f:
+            with gzip.open(self._model_path.artifacts / filename, 'wb', compresslevel=2) as f:
                 pickle.dump(model, f)
             logger.info(
                 f'Model successfully (gzip-compressed) saved to '
-                f'{self._model_path.artifacts / filename}')
+                f'{self._model_path.artifacts / filename}'
+            )
         except Exception:
             logger.exception(f'Failed to save model to {self._model_path.artifacts / filename}')
             raise
@@ -322,7 +322,9 @@ class SkStepshifterManager(ForecastingModelManager):
             total_sequence_number = self._resolve_evaluation_sequence_number(eval_type)
             predictions = [
                 model.predict(da, train_end + sequence_number)
-                for sequence_number in tqdm(range(total_sequence_number), desc=f"predicting sequences")
+                for sequence_number in tqdm(
+                    range(total_sequence_number), desc='predicting sequences'
+                )
             ]
             # reshape from list[{targets: sequence}] to {target: list[sequence]}
             predictions = {

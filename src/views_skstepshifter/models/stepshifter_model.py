@@ -268,7 +268,7 @@ class SkStepshifterModel(BaseEstimator):
 
         For each target, creates X, y, applies the specified `target_transform`
         and passes them on the stepwise fit method. Stores fit attributes.
-        
+
         Args:
             da (xr.DataArray): Training data with dims (month, unit, feature),
                 ending at the last month of the training window.
