@@ -311,8 +311,6 @@ class SkStepshifterModel(BaseEstimator):
         X = da.sel({self._time: feature_month})
 
         incomplete = np.isnan(X.values).any(axis=1)
-        # TODO: there are always NA values at grid level in some indicators, e.g. V-Dem -
-        # think about how to deal with this
         if incomplete.any():
             units = X[self._level].values[incomplete]
             raise ValueError(
