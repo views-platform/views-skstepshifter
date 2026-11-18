@@ -1,7 +1,9 @@
+import gzip
 import logging
 import pickle
 from typing import Any
 
+from tqdm import tqdm
 import xarray as xr
 from views_frames import FeatureFrame, FrameMetadata, PredictionFrame
 from views_pipeline_core.files.utils import generate_model_file_name, read_dataframe
@@ -63,8 +65,8 @@ class SkStepshifterManager(ForecastingModelManager):
             evaluation predictions.
         _forecast_model_artifact: Load a saved model and generate a
             forecast.
-        _save_model: Save a fitted model as an artifact for the current
-            run type.
+        _save_model: Save a fitted model as a gzip-compressed pickle for
+            the current run type.
         _load_model: Load a saved model artifact.
         _generate_predictions: Generate the model's predictions from every
             forecast origin required by the run type.
@@ -228,12 +230,15 @@ class SkStepshifterManager(ForecastingModelManager):
         return model
 
     def _save_model(self, model: SkStepshifterModel) -> None:
-        """Save a fitted model as an artifact for the current run type."""
+        """Save a fitted model as a gzip-compressed pickle for the run type."""
         filename = generate_model_file_name(self.configs['run_type'], file_extension='.pkl')
         try:
-            with open(self._model_path.artifacts / filename, 'wb') as f:
+            with gzip.open(self._model_path.artifacts / filename,
+                           'wb', compresslevel=2) as f:
                 pickle.dump(model, f)
-            logger.info(f'Model successfully saved to {self._model_path.artifacts / filename}')
+            logger.info(
+                f'Model successfully (gzip-compressed) saved to '
+                f'{self._model_path.artifacts / filename}')
         except Exception:
             logger.exception(f'Failed to save model to {self._model_path.artifacts / filename}')
             raise
@@ -243,7 +248,8 @@ class SkStepshifterManager(ForecastingModelManager):
 
         The artifact is the one named, or the latest one for the run type
         when no name is given. Its timestamp is recorded in the configs, so
-        the predictions carry it in their metadata.
+        the predictions carry it in their metadata. Artifacts are
+        gzip-compressed pickles.
 
         Args:
             artifact_name (str): Artifact to load; the latest one for the
@@ -253,7 +259,9 @@ class SkStepshifterManager(ForecastingModelManager):
             SkStepshifterModel: The loaded model.
 
         Raises:
-            FileNotFoundError: If the artifact does not exist.
+            FileNotFoundError: If the artifact does not exist. Artifacts are
+                read as gzip-compressed pickles; an uncompressed file fails
+                with ``BadGzipFile``.
         """
         if artifact_name:
             logger.info(f'Using (non-default) artifact: {artifact_name}')
@@ -274,7 +282,7 @@ class SkStepshifterManager(ForecastingModelManager):
         self.configs = {'timestamp': path_artifact.stem[-15:]}
 
         try:
-            with open(path_artifact, 'rb') as f:
+            with gzip.open(path_artifact, 'rb') as f:
                 return pickle.load(f)
         except FileNotFoundError:
             logger.exception(f'Model artifact not found at {path_artifact}')
@@ -314,7 +322,7 @@ class SkStepshifterManager(ForecastingModelManager):
             total_sequence_number = self._resolve_evaluation_sequence_number(eval_type)
             predictions = [
                 model.predict(da, train_end + sequence_number)
-                for sequence_number in range(total_sequence_number)
+                for sequence_number in tqdm(range(total_sequence_number), desc=f"predicting sequences")
             ]
             # reshape from list[{targets: sequence}] to {target: list[sequence]}
             predictions = {
