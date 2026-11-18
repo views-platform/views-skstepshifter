@@ -151,7 +151,12 @@ def make_config(variant: str, **overrides: Any) -> dict:
             parameters={'clf': {}, 'reg': {}},
         )
     elif variant == 'dist_single':
-        config.update(model_reg='DummyDistributionalRegressor', parameters={}, pred_samples=5)
+        config.update(
+            model_reg='DummyDistributionalRegressor',
+            parameters={},
+            pred_samples=5,
+            draw_order='sorted',
+        )
     elif variant == 'dist_hurdle':
         config.update(
             model_clf='DummyClassifier',
@@ -159,6 +164,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
             parameters={'clf': {}, 'reg': {}},
             pred_samples=5,
             hurdle_strategy='probabilistic',
+            draw_order='sorted',
         )
     else:
         raise ValueError(f'Unknown variant {variant!r}')
@@ -335,7 +341,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
         'def get_hp_config():\n'
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
         '        "pred_samples": 5, "hurdle_strategy": "probabilistic",\n'
-        '        "target_transform": "identity",\n'
+        '        "target_transform": "identity", "draw_order": "sorted",\n'
         '        "model_clf": "DummyClassifier",\n'
         '        "model_reg": "DummyDistributionalRegressor"}\n'
     )

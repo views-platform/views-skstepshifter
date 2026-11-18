@@ -146,10 +146,12 @@ class TestHurdleStageKwargs:
 
 
 def test_point_hurdle_does_not_require_distributional_keys():
-    """BEIGE: the point hurdle has no draw semantics — pred_samples
-    and hurdle_strategy are absent from its contract."""
-    missing = {'pred_samples', 'hurdle_strategy'} - set(PointHurdleConfig.model_fields)
-    assert missing == {'pred_samples', 'hurdle_strategy'}
+    """BEIGE: the point hurdle has no draw semantics — pred_samples,
+    hurdle_strategy and draw_order are absent from its contract."""
+    missing = {'pred_samples', 'hurdle_strategy', 'draw_order'} - set(
+        PointHurdleConfig.model_fields
+    )
+    assert missing == {'pred_samples', 'hurdle_strategy', 'draw_order'}
 
 
 def test_errors_are_config_contract_errors_not_raw_validation_errors():
@@ -182,3 +184,18 @@ def test_unknown_target_transform_is_rejected():
     fails instead of passing through to the models."""
     with pytest.raises(ConfigContractError, match='target_transform'):
         validate_config({**VALID['point_single'], 'target_transform': 'asinh'})
+
+
+@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
+def test_missing_draw_order_is_rejected(variant):
+    """RED: ``draw_order`` is required on the distributional variants —
+    the output order is a declared convention, never an implicit one."""
+    config = {k: v for k, v in VALID[variant].items() if k != 'draw_order'}
+    with pytest.raises(ConfigContractError, match='draw_order'):
+        validate_config(config)
+
+
+def test_unknown_draw_order_is_rejected():
+    """RED: only the two declared orders are valid."""
+    with pytest.raises(ConfigContractError, match='draw_order'):
+        validate_config({**VALID['dist_single'], 'draw_order': 'descending'})

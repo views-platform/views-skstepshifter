@@ -29,6 +29,8 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
     Methods:
         _resolve_reg_model: Return the estimator class for a
             distributional regressor name.
+        _order_draws: Order each cell's draws per the declared
+            ``draw_order``.
         _predict_step: Predict a sample of draws per unit for one forecast
             step.
     """
@@ -37,6 +39,26 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         super().__init__(config, parameters)
         self._pred_samples = config['pred_samples']
         self._model_reg = config['model_reg']
+        self._draw_order = config['draw_order']
+
+    def _order_draws(self, draws: np.ndarray) -> None:
+        """Order each cell's draws in place per the declared ``draw_order``.
+
+        Both orders are permutations within a cell, so the per-cell
+        distribution is unchanged. ``draws`` is modified in place; both
+        call sites pass freshly built arrays.
+
+        Args:
+            draws (np.ndarray): Integer draws, with the draws on the last
+                axis.
+        """
+        if self._draw_order == 'sorted':
+            draws.sort(axis=-1)
+            return
+        # A fresh generator per call, keeping the ordering separate from
+        # the modelling pseudorandomness.
+        rng = np.random.default_rng(self._rng_seed)
+        rng.shuffle(draws, axis=-1)
 
     def _resolve_reg_model(self, func_name: str) -> type:
         """Return the estimator class for a distributional regressor name.
@@ -124,6 +146,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             )
         preds_raw = self._inverse_target_transform(preds_raw)
         preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
+        self._order_draws(preds_raw)
 
         return xr.DataArray(
             data=preds_raw[np.newaxis, :, :],

@@ -134,6 +134,7 @@ class DistributionalRegressorConfig(_StepshifterConfigBase):
 
     algorithm: DistributionalRegressorName
     pred_samples: int = Field(ge=1)
+    draw_order: Literal['sorted', 'randomized']
 
     @field_validator('pred_samples', mode='before')
     @classmethod

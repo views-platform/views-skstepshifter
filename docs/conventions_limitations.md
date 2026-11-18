@@ -68,26 +68,25 @@ own, used only for the distributional hurdle combination.
 - **Consequence:** every step and target model gets the same seed, so their prediction-time
   random numbers are the same. See the next entry.
 
-### Draws are per-cell samples, not scenarios
+### Draw order is declared, and per-cell marginals are all that is guaranteed
 
-The `pred_samples` draws for a unit-month form a sample from that cell's predictive distribution.
-The position of a draw in the sample array has no meaning across cells. Draw `j` for one month
-is not linked to draw `j` for another month, target or unit in any way you can rely on:
+`draw_order` sets the position convention of the `pred_samples` draws, required on the
+distributional variants: `"sorted"` emits each cell's draws ascending — zeros first, then the
+non-zero draws — identically on every backend; `"randomized"` shuffles each cell's draws.
+Both are permutations within a cell: the per-cell distribution, and every per-cell metric, are
+the same either way. `"randomized"` shuffles with a fresh generator seeded from `rng_seed` per
+prediction, like the estimators' own prediction-time sampling, so the declared order never
+changes which draws the hurdle combination keeps.
 
-- **Quantile-grid backends** (`RandomForestQuantileRegressor`, `TabICLQuantileRegressor`) return
-  quantiles at the midpoints of `pred_samples` equal-probability bins, in ascending order. Draw
-  `j` is the same quantile in every cell.
-- **Sampling backends** (NGBoost, DRF, the distributional dummy) reuse the same random numbers
-  across step and target models, because they share a seed. With NGBoost, draw `j` sits at nearly
-  the same percentile of its distribution at every step and for every target. DRF and the dummy
-  have a weaker positional link of the same kind.
-- **The `"shares"` hurdle strategy** puts its zeros first in the array.
-
-- **Why this is accepted:** forecasts are evaluated and pooled per cell, where these links have
-  no effect. Each cell's marginal distribution is correct.
-- **Consequence:** do not combine draws by index across cells. Summing draw `j` over months, for
-  example, gives a total whose spread is far too wide. Aggregates across months, targets or units
-  need their own treatment.
+- **With `"sorted"`**, draw `j` is the `j`-th smallest draw in every cell, step, target and
+  model — positional links are real and intended, and combining draws by index across models
+  is quantile-matched.
+- **With `"randomized"`**, draw `j` is an independent draw in every cell; pooling by index
+  across cells or models samples the joint instead of aligning quantiles.
+- **Why:** forecasts are evaluated and pooled per cell, where the ordering cannot change a
+  result. The declared order exists for the consumers of the draws, not for the metrics.
+- **Consequence:** neither mode makes draw `j` of one cell a forecast of draw `j` of another.
+  Aggregate totals across months, targets or units need their own treatment in both modes.
 
 ### The config gate is the single source of truth
 

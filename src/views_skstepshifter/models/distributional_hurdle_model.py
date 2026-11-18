@@ -160,7 +160,9 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 zeroes = np.zeros(n_zero)
                 non_zeroes = rng.choice(draws, size=n_non_zero, replace=False)
                 combined = np.concatenate([zeroes, non_zeroes])
-            return np.clip(combined.astype(np.int32), 0, None)
+            combined = np.clip(combined.astype(np.int32), 0, None)
+            self._order_draws(combined)
+            return combined
 
         combined = xr.apply_ufunc(
             hurdle_draws,

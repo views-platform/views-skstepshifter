@@ -294,6 +294,39 @@ def test_unknown_target_transform_name_fails_at_construction():
         make_model('point_single', target_transform='banana')
 
 
+@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
+def test_draw_order_sorted_returns_ascending_draws(variant, da):
+    """GREEN: ``sorted`` makes every cell's draws ascend, on every
+    backend — the output order is a declared convention, not the
+    estimator's native one."""
+    forecast = fit_model(variant, da).predict(da, TRAIN[1])[TARGET]
+    values = forecast.values
+    assert (np.diff(values, axis=-1) >= 0).all()
+
+
+@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
+def test_draw_order_randomized_preserves_each_cells_distribution(variant, da):
+    """GREEN: ``randomized`` only permutes within a cell — sorting the
+    draws recovers exactly the ``sorted`` mode's output for the same
+    seed, on both distributional variants."""
+    sorted_values = fit_model(variant, da).predict(da, TRAIN[1])[TARGET].values
+    random_values = (
+        fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET].values
+    )
+    assert np.array_equal(np.sort(random_values, axis=-1), sorted_values)
+
+
+@pytest.mark.parametrize('variant', ['dist_hurdle'])
+def test_draw_order_randomized_is_reproducible_under_the_seed(variant, da):
+    """GREEN: two identically configured models produce identical
+    forecasts, including the randomized draw order. The hurdle variant
+    is the harder case: its output mixes the combination generator and
+    the fresh shuffle generator, and both must replay."""
+    first = fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET]
+    second = fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET]
+    assert np.array_equal(first.values, second.values)
+
+
 @pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
 def test_distributional_hurdle_combination(hurdle_strategy, da):
     """GREEN: the distributional hurdle emits integer draws clipped to
