@@ -200,23 +200,38 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         with localconverter(_CONVERTER):
             X_r = ro.conversion.py2rpy(pd.DataFrame(X))
             y_r = ro.conversion.py2rpy(pd.DataFrame(y))
+        # Capture the fitted forest through the BARE default converter.
+        # numpy2ri's rpy2py would deep-convert the whole forest list into a
+        # Python NamedList of numpy arrays (hundreds of thousands of small
+        # arrays), which predict() then converts back to R element by
+        # element on every call — massively expensive. Keeping the object a 
+        # thin R-side reference makes the pass-through conversion-free.
+        with ro.default_converter.context():
             self.r_fit_object = drf_r_package.drf(X_r, y_r, **params_r)
         self.is_fitted_ = True
         return self
 
     def info(self) -> None:
         """Print the R summary of the fitted forest."""
-        drf_r_package.print_drf(self.r_fit_object)
+        with ro.default_converter.context():
+            drf_r_package.print_drf(self.r_fit_object)
 
     def variable_importance(self):
         """Return the forest's variable importance, computing it if needed."""
-        ro.r('sink("/dev/null")')
+        with ro.default_converter.context():
+            ro.r('sink("/dev/null")')
         with localconverter(_CONVERTER):
-            if self.r_fit_object.variable_importance is None:
+            stored = None
+            for name, value in self.r_fit_object.items():
+                if name == 'variable_importance':
+                    stored = value
+                    break
+            if stored is None:
                 ret = drf_r_package.variableImportance(self.r_fit_object)
             else:
-                ret = self.r_fit_object.variable_importance
-        ro.r('sink()')
+                ret = stored
+        with ro.default_converter.context():
+            ro.r('sink()')
         return ret
 
     def predict(
