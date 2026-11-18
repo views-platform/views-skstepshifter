@@ -38,11 +38,10 @@ def test_qrf_predict_returns_draw_matrix():
     assert np.issubdtype(draws.dtype, np.number)
 
 
-def test_ngb_predict_returns_rounded_draw_matrix():
-    """GREEN: the NGBoost wrapper returns (len(X), sample_size) rounded
-    draws from the predictive distribution and applies no floor — the
-    hurdle's positive-stage floor lives in the hurdle model, so
-    single-stage NGBoost keeps its zeros."""
+def test_ngb_predict_returns_unrounded_draw_matrix():
+    """GREEN: the NGBoost wrapper returns (len(X), sample_size) draws from
+    the predictive distribution, unrounded — rounding belongs to the
+    model, after the inverse target transform."""
     from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
     from views_skstepshifter.distributional.wrappers import ngb_predict
 
@@ -51,7 +50,7 @@ def test_ngb_predict_returns_rounded_draw_matrix():
     ngb.fit(X, y)
     draws = ngb_predict(ngb, X, sample_size=10)
     assert draws.shape == (len(X), 10)
-    assert np.array_equal(draws, np.rint(draws))
+    assert not np.array_equal(draws, np.rint(draws))
 
 
 def test_ngb_draws_are_seeded_by_random_state():
@@ -90,11 +89,12 @@ def test_tabicl_predict_returns_draw_matrix():
 
 
 class RecordingQuantileModel:
-    """Stand-in for the quantile backends: records the requested levels."""
+    """Stand-in for the quantile backends: records the requested levels and
+    returns a fractional value for every quantile."""
 
     def predict(self, X, quantiles=None, alphas=None, **_):
         self.levels = np.asarray(quantiles if alphas is None else alphas)
-        return np.zeros((len(X), len(self.levels)))
+        return np.full((len(X), len(self.levels)), 0.4)
 
 
 @pytest.mark.parametrize('wrapper', ['qrf_predict', 'tabicl_predict'])
@@ -109,6 +109,17 @@ def test_quantile_wrappers_request_bin_midpoints(wrapper, sample_size):
     getattr(wrappers, wrapper)(model, np.zeros((3, 2)), sample_size=sample_size)
     expected = (np.arange(sample_size) + 0.5) / sample_size
     np.testing.assert_allclose(model.levels, expected)
+
+
+@pytest.mark.parametrize('wrapper', ['qrf_predict', 'tabicl_predict'])
+def test_quantile_wrappers_leave_draws_unrounded(wrapper):
+    """GREEN: the quantile wrappers pass the backend's quantiles through
+    unrounded — rounding belongs to the model, after the inverse target
+    transform."""
+    from views_skstepshifter.distributional import wrappers
+
+    draws = getattr(wrappers, wrapper)(RecordingQuantileModel(), np.zeros((3, 2)), sample_size=4)
+    assert np.allclose(draws, 0.4)
 
 
 @pytest.mark.drf

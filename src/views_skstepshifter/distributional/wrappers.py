@@ -3,9 +3,10 @@
 The distributional backends produce draws in different ways and return
 them in different shapes. Each function here wraps one backend so that
 all of them can be called as ``wrapper(model, X, sample_size)`` and return
-an integer draw matrix of shape ``(len(X), sample_size)``. The models look
-up the wrapper for their regressor in
-``DISTRIBUTIONAL_PREDICTION_WRAPPERS``.
+a draw matrix of shape ``(len(X), sample_size)``. The draws stay in the
+estimator's target space and are not rounded: the models invert the
+target transform first and then convert to counts. The models look up the
+wrapper for their regressor in ``DISTRIBUTIONAL_PREDICTION_WRAPPERS``.
 """
 
 from __future__ import annotations
@@ -47,11 +48,10 @@ def quantile_midpoints(sample_size: int) -> list[float]:
 def qrf_predict(qrf: RandomForestQuantileRegressor, X, sample_size: int) -> np.ndarray:
     """Return quantile regression forest predictions in the standard draw format.
 
-    The draws are the forest's predicted quantiles at evenly spaced levels,
-    rounded to integers.
+    The draws are the forest's predicted quantiles at evenly spaced levels.
     """
     quantiles = quantile_midpoints(sample_size)
-    y_hat = qrf.predict(X, quantiles=quantiles, interpolation='linear').round(0)
+    y_hat = qrf.predict(X, quantiles=quantiles, interpolation='linear')
     return y_hat
 
 
@@ -79,11 +79,10 @@ def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
 def tabicl_predict(model: TabICLRegressor, X, sample_size: int) -> np.ndarray:
     """Return TabICL regressor predictions in the standard draw format.
 
-    The draws are TabICL's predicted quantiles at evenly spaced levels,
-    rounded to integers.
+    The draws are TabICL's predicted quantiles at evenly spaced levels.
     """
     alphas = quantile_midpoints(sample_size)
-    y_hat = np.asarray(model.predict(X, output_type='quantiles', alphas=alphas)).round(0)
+    y_hat = np.asarray(model.predict(X, output_type='quantiles', alphas=alphas))
     return y_hat
 
 

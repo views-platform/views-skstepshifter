@@ -18,7 +18,8 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
     Hurdle models handle zero-inflated counts in two stages. A classifier
     estimates the probability ``p`` that a unit has any events, and a
     regressor fit on the positive rows only estimates the count given that
-    it does. The forecast is ``p * y_hat``, rounded to an integer. The
+    it does, floored at 1. The forecast is ``p * y_hat``, rounded to an
+    integer. The
     two-stage fit and the classifier catalog are shared with the
     distributional hurdle. ``fit`` and ``predict`` are inherited from
     ``SkStepshifterModel``.
@@ -162,9 +163,8 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
 
         preds_reg = np.asarray(reg.predict(X.values))
         preds_reg = self._inverse_target_transform(preds_reg)
-        preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
-        # Hurdle convention: Hurdle regression stage always predicts positive counts,
-        # zeros are merged in through the classifier in hurdle combination
+        # The regression stage estimates E[y | y > 0], which is at least 1 for counts;
+        # zeros come from the classifier.
         preds_reg = np.maximum(preds_reg, 1)
 
         preds = preds_clf * preds_reg

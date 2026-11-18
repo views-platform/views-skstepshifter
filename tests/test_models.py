@@ -170,10 +170,11 @@ def test_negative_count_predictions_are_clipped_by_the_model(variant, da):
 @pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
 @pytest.mark.parametrize(('raw_value', 'expected'), [(-2.0, 1), (0.0, 1), (0.4, 1), (3.4, 3)])
 def test_hurdle_positive_stage_is_floored_at_one(variant, raw_value, expected, da):
-    """RED: the hurdle regressor models ``y | y > 0``, so its rounded
-    output is raised to at least 1 before the stages combine; values
-    above the floor are only rounded. With a certain classifier (p = 1)
-    the combined output is the floored count."""
+    """RED: the hurdle regressor models ``y | y > 0``, so its output is
+    floored at 1 before the stages combine — negative, zero, and
+    sub-unit values alike; values above the floor reach the combination
+    unchanged. With a certain classifier (p = 1) the combined output is
+    the floored count, rounded once by the output check."""
     model = fit_model(variant, da)
     replace_first_step_model(model, variant, raw_value)
     assert (predict_first_step(model, da).values == expected).all()
@@ -215,6 +216,32 @@ def test_log1p_predictions_are_inverted_before_the_count_check(variant, da):
     output would round to 1)."""
     model = fit_model(variant, da, target_transform='log1p')
     replace_first_step_model(model, variant, np.log1p(3.4))
+    assert (predict_first_step(model, da).values == 3).all()
+
+
+class ConstantQuantileForest:
+    """Stand-in for a fitted quantile forest: one value for every quantile."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def predict(self, X, quantiles, interpolation):
+        return np.full((len(X), len(quantiles)), self.value)
+
+
+def test_log1p_inverts_wrapper_draws_before_any_rounding(da):
+    """RED: a quantile backend's log-space draws reach the inverse
+    transform unrounded through the real wrapper — rounding first would
+    snap every draw to ``expm1`` of an integer (0, 2, 6, 19, 54, ...), here
+    turning ``log1p(3.4)`` into 2 instead of 3."""
+    model = fit_model(
+        'dist_single',
+        da,
+        model_reg='RandomForestQuantileRegressor',
+        parameters={'n_estimators': 2},
+        target_transform='log1p',
+    )
+    model._models_by_target[TARGET][STEPS[0]] = ConstantQuantileForest(np.log1p(3.4))
     assert (predict_first_step(model, da).values == 3).all()
 
 
@@ -338,12 +365,12 @@ def test_hurdle_combination_probabilistic_keeps_a_share_of_p():
 def test_point_hurdle_is_probability_times_positive_count():
     """GREEN: with feature-blind stages (prior classifier, mean
     regressor) the point hurdle's prediction is exactly
-    ``rint(P(y > 0) * max(rint(mean(y | y > 0)), 1))`` per step. The
-    regression stage is mapped onto the positive integers before the
-    product, and the product onto the count support. The target is built
-    so that rounding the stage first changes the result (P ≈ 0.43 and
-    mean ≈ 1.4 give 0 rather than 1), so the order of the two roundings
-    is pinned."""
+    ``rint(P(y > 0) * max(mean(y | y > 0), 1))`` per step. The
+    regression stage is floored at 1 but not rounded: the product is
+    the point forecast, rounded once at the end. The target is built so
+    that rounding the stage first changes the result (P ≈ 0.43 and
+    mean ≈ 1.4 give 0 instead of 1), so the dropped rounding stays
+    dropped."""
     panel = make_panel()
     rng = np.random.default_rng(0)
     positive = rng.uniform(size=len(panel)) < 0.43
@@ -355,8 +382,10 @@ def test_point_hurdle_is_probability_times_positive_count():
         y = y_for(model, train_window(da))
         _, y_step = model._prepare_X_y_step(train_window(da), y, step, TARGET)
         p, mean = (y_step > 0).mean(), y_step[y_step > 0].mean()
-        expected = np.rint(p * max(np.rint(mean), 1))
-        assert expected != np.rint(p * mean)  # the case discriminates the rounding order
+        expected = np.rint(p * max(mean, 1))
+        assert expected != np.rint(
+            p * max(np.rint(mean), 1)
+        )  # the case discriminates the dropped rounding
         assert np.array_equal(
             forecast.sel(month_id=TRAIN[1] + step).values, np.full(N_UNITS, expected)
         )

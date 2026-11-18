@@ -102,10 +102,10 @@ class SkStepshifterModel(BaseEstimator):
         """Validate predictions and convert them to non-negative integer counts.
 
         Predictions are deliberately rounded to integers. The targets are fatality counts,
-        and a fractional count has no meaning in practice. This also works in combination with
-        the hurdle convention that its regression stage always predicts positive counts
-        (zeros are merged in through the classifier). Every model variant applies
-        this to its raw predictions.
+        and a fractional count has no meaning in practice. Every model variant applies
+        this: the single-stage variants to their predictions, the point hurdle to the
+        combined forecast, and the distributional hurdle to the regression draws, which
+        the hurdle combination then keeps or sets to zero.
 
         Args:
             predictions (np.ndarray): Raw predictions or draws.
