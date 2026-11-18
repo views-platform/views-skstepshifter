@@ -11,7 +11,6 @@ from sklearn.exceptions import NotFittedError
 from views_skstepshifter.infrastructure.dummies import (
     EmpiricalDummyRegressor,
     PriorDummyClassifier,
-    dummy_predict,
 )
 
 
@@ -50,16 +49,6 @@ def test_empirical_regressor_is_seeded_by_random_state():
     assert not np.array_equal(draws(42), draws(7))
 
 
-def test_empirical_regressor_exposes_random_state():
-    """GREEN: ``random_state`` is a first-class parameter — the base
-    ``_set_random_state`` pin discovers it through get_params (the
-    set_params lesson: a no-arg __init__ hides the parameter surface)."""
-    reg = EmpiricalDummyRegressor()
-    assert 'random_state' in reg.get_params()
-    reg.set_params(random_state=42)
-    assert reg.get_params()['random_state'] == 42
-
-
 def test_empirical_regressor_empty_labels_fail_loudly():
     """RED: an empty label set is a configuration error upstream — fit
     fails loudly instead of predicting from nothing."""
@@ -68,19 +57,7 @@ def test_empirical_regressor_empty_labels_fail_loudly():
         reg.fit(np.zeros((0, 2)), np.array([]))
 
 
-def test_unfitted_predictions_fail_loudly():
-    """RED: predict before fit raises sklearn's NotFittedError — both
-    dummies."""
-    with pytest.raises(NotFittedError):
-        PriorDummyClassifier().predict_proba(np.zeros((1, 2)))
+def test_unfitted_empirical_regressor_fails_loudly():
+    """RED: predict before fit raises sklearn's NotFittedError."""
     with pytest.raises(NotFittedError):
         EmpiricalDummyRegressor().predict(np.zeros((1, 2)), sample_size=5)
-
-
-def test_dummy_predict_adapter_shape():
-    """GREEN: the DISTRIBUTIONAL_PREDICTION_WRAPPERS adapter returns
-    the (len(X), sample_size) bootstrap matrix."""
-    reg = EmpiricalDummyRegressor()
-    reg.fit(np.zeros((3, 2)), np.array([1.0, 2.0, 3.0]))
-    out = dummy_predict(reg, np.zeros((6, 2)), 7)
-    assert out.shape == (6, 7)

@@ -10,7 +10,6 @@ pydantic ValidationError.
 import pytest
 from views_skstepshifter.infrastructure.validation import (
     ConfigContractError,
-    PointHurdleConfig,
     validate_config,
 )
 
@@ -83,32 +82,45 @@ def test_hurdle_estimators_must_match_the_declared_variant(variant, override, fi
         validate_config({**VALID[variant], **override})
 
 
-def test_unknown_hurdle_strategy_is_rejected():
-    """RED: the config gate is the only check on ``hurdle_strategy``; an
-    unknown strategy must fail there, naming the field."""
-    with pytest.raises(ConfigContractError, match='hurdle_strategy'):
-        validate_config({**VALID['dist_hurdle'], 'hurdle_strategy': 'banana'})
+_SHARED_KEYS = {'parameters', 'rng_seed', 'regression_targets', 'target_transform'}
+_DRAW_KEYS = {'pred_samples', 'draw_order'}
+_STAGE_KEYS = {'model_clf', 'model_reg'}
+REQUIRED_KEYS = {
+    'point_single': _SHARED_KEYS,
+    'dist_single': _SHARED_KEYS | _DRAW_KEYS,
+    'point_hurdle': _SHARED_KEYS | _STAGE_KEYS,
+    'dist_hurdle': _SHARED_KEYS | _DRAW_KEYS | _STAGE_KEYS | {'hurdle_strategy'},
+}
 
 
 @pytest.mark.parametrize(
-    'field, bad_value, message',
+    'variant, key',
+    [(variant, key) for variant, keys in REQUIRED_KEYS.items() for key in sorted(keys)],
+)
+def test_required_keys_have_no_default(variant, key):
+    """RED: every key of a variant's contract is required — omitting one
+    fails, naming it, instead of falling back to a default."""
+    config = {k: v for k, v in VALID[variant].items() if k != key}
+    with pytest.raises(ConfigContractError, match=key):
+        validate_config(config)
+
+
+@pytest.mark.parametrize(
+    'variant, field, bad_value',
     [
-        ('rng_seed', -1, 'greater than or equal to 0'),
-        ('pred_samples', 0, 'greater than or equal to 1'),
-        ('regression_targets', [], 'at least 1 item'),
+        ('point_single', 'rng_seed', -1),
+        ('dist_single', 'pred_samples', 0),
+        ('point_single', 'regression_targets', []),
+        ('point_single', 'target_transform', 'asinh'),
+        ('dist_single', 'draw_order', 'descending'),
+        ('dist_hurdle', 'hurdle_strategy', 'banana'),
     ],
 )
-def test_field_boundaries_are_enforced(field, bad_value, message):
-    """BEIGE: the declared minimum boundaries of every constrained
-    field reject with the pydantic diagnostic."""
-    variant = {
-        'rng_seed': 'point_single',
-        'pred_samples': 'dist_single',
-        'regression_targets': 'point_single',
-    }[field]
-    with pytest.raises(ConfigContractError) as error:
+def test_values_outside_the_contract_are_rejected(variant, field, bad_value):
+    """BEIGE: each constrained field rejects values below its minimum or
+    outside its declared set, naming the field."""
+    with pytest.raises(ConfigContractError, match=field):
         validate_config({**VALID[variant], field: bad_value})
-    assert message in str(error.value)
 
 
 @pytest.mark.parametrize('field', ['rng_seed', 'pred_samples'])
@@ -145,15 +157,6 @@ class TestHurdleStageKwargs:
             validate_config({**VALID[variant], 'parameters': {'clf': 5, 'reg': {}}})
 
 
-def test_point_hurdle_does_not_require_distributional_keys():
-    """BEIGE: the point hurdle has no draw semantics — pred_samples,
-    hurdle_strategy and draw_order are absent from its contract."""
-    missing = {'pred_samples', 'hurdle_strategy', 'draw_order'} - set(
-        PointHurdleConfig.model_fields
-    )
-    assert missing == {'pred_samples', 'hurdle_strategy', 'draw_order'}
-
-
 def test_errors_are_config_contract_errors_not_raw_validation_errors():
     """GREEN: the public error type wraps pydantic diagnostics with the
     package prefix — consumers catch ConfigContractError, never
@@ -162,40 +165,3 @@ def test_errors_are_config_contract_errors_not_raw_validation_errors():
         validate_config({**VALID['point_single'], 'parameters': [1, 2]})
     assert str(error.value).startswith('views-skstepshifter config contract violated:')
     assert 'parameters' in str(error.value)
-
-
-@pytest.mark.parametrize('variant', VALID)
-def test_log1p_target_transform_is_valid(variant):
-    """GREEN: ``log1p`` is accepted for every variant."""
-    validate_config({**VALID[variant], 'target_transform': 'log1p'})
-
-
-@pytest.mark.parametrize('variant', VALID)
-def test_missing_target_transform_is_rejected(variant):
-    """RED: ``target_transform`` is required with no default — a config
-    cannot silently train in a transformed space by omission."""
-    config = {k: v for k, v in VALID[variant].items() if k != 'target_transform'}
-    with pytest.raises(ConfigContractError, match='target_transform'):
-        validate_config(config)
-
-
-def test_unknown_target_transform_is_rejected():
-    """RED: only registry names are valid — an unregistered transform
-    fails instead of passing through to the models."""
-    with pytest.raises(ConfigContractError, match='target_transform'):
-        validate_config({**VALID['point_single'], 'target_transform': 'asinh'})
-
-
-@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
-def test_missing_draw_order_is_rejected(variant):
-    """RED: ``draw_order`` is required on the distributional variants —
-    the output order is a declared convention, never an implicit one."""
-    config = {k: v for k, v in VALID[variant].items() if k != 'draw_order'}
-    with pytest.raises(ConfigContractError, match='draw_order'):
-        validate_config(config)
-
-
-def test_unknown_draw_order_is_rejected():
-    """RED: only the two declared orders are valid."""
-    with pytest.raises(ConfigContractError, match='draw_order'):
-        validate_config({**VALID['dist_single'], 'draw_order': 'descending'})

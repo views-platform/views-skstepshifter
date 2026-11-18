@@ -153,21 +153,3 @@ def test_drf_draws_are_seeded_by_random_state():
     assert not np.array_equal(
         drf_predict(drf, X, sample_size=20), drf_predict(fitted(7), X, sample_size=20)
     )
-
-
-def test_model_rejects_wrong_shape_regressor_output(da):
-    """RED: the model's own boundary check — a wrapper/estimator
-    returning the wrong draw shape fails loudly rather than producing
-    a silently misaligned frame."""
-    from .conftest import TRAIN, make_model, train_window
-
-    model = make_model('dist_single')
-    model.fit(train_window(da))
-
-    class WrongShapeRegressor:
-        def predict(self, X, sample_size=5):
-            return np.zeros((len(X), 3))
-
-    model._models_by_target['y'][1] = WrongShapeRegressor()
-    with pytest.raises(ValueError, match='draws with shape'):
-        model.predict(da, TRAIN[1])

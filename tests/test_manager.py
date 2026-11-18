@@ -132,43 +132,39 @@ def test_sweep_single_stage_points_flatten_to_flat_kwargs(make_manager):
     assert manager._resolve_parameters() == {'n_estimators': 7}
 
 
-def test_validation_precedes_parameter_resolution(make_manager):
-    """RED (pin order): a sweep config with an invalid declared value
-    fails at validation, before the flattening — sweeps must carry a
-    valid ``parameters`` in addition to their flat sweep keys."""
-    manager = make_manager(
-        'dist_hurdle',
-        sweep=True,
-        extra_configs={'clf_n_estimators': 3},
-        hp_overrides={'rng_seed': None},
-    )
-    with pytest.raises(ConfigContractError, match='rng_seed'):
-        manager._train_model_artifact()
-
-
-def test_sweep_with_broken_declared_parameters_is_rejected(make_manager):
-    """BEIGE: sweep keys never substitute for the declared
-    ``parameters`` — validation requires both."""
+@pytest.mark.parametrize('field', ['rng_seed', 'parameters'])
+def test_training_validates_the_config_before_loading_data(field, make_manager):
+    """RED: training fails at the config gate before any data is read,
+    sweeps included — the flat sweep keys never substitute for a valid
+    declared ``parameters``."""
     manager = make_manager(
         'dist_hurdle',
         sweep=True,
         extra_configs={'clf_n_estimators': 3, 'reg_num_trees': 50},
-        hp_overrides={'parameters': None},
+        hp_overrides={field: None},
     )
-    with pytest.raises(ConfigContractError, match='parameters'):
+    with (
+        patch.object(manager, '_load_da') as load_da,
+        pytest.raises(ConfigContractError, match=field),
+    ):
         manager._train_model_artifact()
+    load_da.assert_not_called()
 
 
-def test_train_model_artifact_trains_and_saves(make_manager, panel):
-    """GREEN: the training path end-to-end — validation, resolution,
-    fit on the cached data, and a pickled artifact in the artifacts
-    directory."""
+def test_trained_artifact_loads_back_to_the_same_model(make_manager, panel):
+    """GREEN: the training path end-to-end — validation, resolution, fit
+    on the cached data and one saved artifact — and the artifact
+    ``_save_model`` writes is the one ``_load_model`` reads: the loaded
+    model forecasts exactly like the trained one."""
     manager = make_manager('point_single')
     write_cache(manager, panel)
     model = manager._train_model_artifact()
-    assert model.is_fitted_
     saved = list(Path(manager._model_path.artifacts).glob('*.pkl'))
     assert len(saved) == 1
+    loaded = manager._load_model(saved[0].stem)
+    da = manager._load_da()
+    expected = model.predict(da, TRAIN[1])[TARGET].values
+    assert np.array_equal(loaded.predict(da, TRAIN[1])[TARGET].values, expected)
 
 
 def test_sweep_training_saves_no_artifact(make_manager, panel):
@@ -218,28 +214,21 @@ def test_missing_target_column_fails_loudly(data_format, make_manager, panel, tm
 
 
 def test_feature_frame_input_loads_like_dataframe_input(make_manager, tmp_path):
-    """GREEN: a complete panel loads to the same DataArray through the
-    datafactory FeatureFrame path (memory-mapped from the frame cache)
-    as through the viewser DataFrame path."""
+    """GREEN: a panel with a feature gap loads to the same DataArray
+    through the datafactory FeatureFrame path (memory-mapped from the
+    frame cache) as through the viewser DataFrame path — both pass
+    through the same imputation, which fills the gap with the training-
+    period median."""
     panel = make_panel(feature_nan=False)
+    gap = (TRAIN[1] + 5, 10)  # a test-period cell, filled from training months only
+    panel.loc[gap, 'feat2'] = np.nan
     from_dataframe = make_manager('point_single')
     write_cache(from_dataframe, panel)
     from_frame = make_manager('point_single')
     save_frame_cache(from_frame, panel, tmp_path)
-    xr.testing.assert_identical(from_frame._load_da(), from_dataframe._load_da())
 
-
-def test_feature_frame_input_is_imputed_like_dataframe_input(make_manager, tmp_path):
-    """GREEN: feature gaps in datafactory FeatureFrame input are filled with
-    training-period medians as well — both input formats pass through the
-    same imputation step."""
-    panel = make_panel(feature_nan=False)
-    gap = (TRAIN[1] + 5, 10)  # a test-period cell, filled from training months only
-    panel.loc[gap, 'feat2'] = np.nan
-    manager = make_manager('point_single')
-    save_frame_cache(manager, panel, tmp_path)
-
-    da = manager._load_da()
+    da = from_frame._load_da()
+    xr.testing.assert_identical(da, from_dataframe._load_da())
 
     train_values = panel.loc[panel.index.get_level_values('month_id') <= TRAIN[1], 'feat2']
     filled = da.sel(month_id=gap[0], country_id=gap[1], feature='feat2').item()
@@ -280,25 +269,20 @@ def test_evaluate_model_artifact_returns_prediction_frames(manager_with_artifact
     assert pf.metadata.model == 'test_model'
     assert pf.metadata.run_type == 'calibration'
     assert pf.metadata.seed == 42
+    assert pf.metadata.timestamp == '20240101_120000'
 
 
 def test_evaluation_predicts_from_thirteen_rolling_origins(manager_with_artifact):
     """GREEN: evaluation predicts from one origin per rolling-origin
     sequence — 13 for the ``standard`` type, as core resolves it — starting
     at the end of the training window, so sequence ``i`` covers the months
-    ``train_end + i + step``."""
+    ``train_end + i + step``. Without an artifact name, the latest run-type
+    artifact is loaded."""
     frames = manager_with_artifact._evaluate_model_artifact('standard', '')
     assert len(frames[TARGET]) == 13
     for sequence_number, pf in enumerate(frames[TARGET]):
         months = sorted(np.unique(pf.identifiers['time']).tolist())
         assert months == [TRAIN[1] + sequence_number + step for step in STEPS]
-
-
-def test_evaluate_model_artifact_defaults_to_latest(manager_with_artifact):
-    """GREEN: without an artifact name, the latest run-type artifact is
-    used (resolved by ModelPathManager)."""
-    frames = manager_with_artifact._evaluate_model_artifact('standard', '')
-    assert len(frames[TARGET]) == 13
 
 
 def test_forecast_model_artifact_predicts_without_eval_type(manager_with_artifact):

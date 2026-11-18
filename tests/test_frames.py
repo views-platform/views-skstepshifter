@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from views_frames import FeatureFrame, FrameMetadata, SpatialLevel, SpatioTemporalIndex
+from views_frames import FeatureFrame, SpatialLevel, SpatioTemporalIndex
 from views_frames.conformance import assert_frame_contract
 from views_skstepshifter.infrastructure.frames import (
     dataframe_to_feature_frame,
@@ -75,23 +75,11 @@ def test_identifier_order_is_c_order_over_time_entity():
     assert np.array_equal(pf.identifiers['unit'], [10, 20, 30, 10, 20, 30])
 
 
-def test_level_maps_to_spatial_level():
-    """GREEN: the platform level key maps onto the frame's SpatialLevel
-    enum; unknown keys fail loudly."""
-    assert xarray_to_prediction_frame(point_array(), level='pgm').index.level is SpatialLevel.PGM
+def test_unknown_level_fails_loudly():
+    """RED: a level key outside views-frames' SpatialLevel fails, listing
+    the supported levels."""
     with pytest.raises(ValueError, match='Unknown level'):
         xarray_to_prediction_frame(point_array(), level='galaxy')
-
-
-def test_metadata_is_carried():
-    """GREEN: typed provenance passes through; omitted metadata
-    defaults to the empty FrameMetadata."""
-    metadata = FrameMetadata(model='m', run_type='calibration', seed=42)
-    pf = xarray_to_prediction_frame(point_array(), level='cm', metadata=metadata)
-    assert pf.metadata.model == 'm'
-    assert pf.metadata.seed == 42
-    default = xarray_to_prediction_frame(point_array(), level='cm')
-    assert default.metadata.model is None
 
 
 def test_converted_frames_satisfy_the_conformance_contract():

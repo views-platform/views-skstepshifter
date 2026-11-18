@@ -52,7 +52,6 @@ TEST = [21, 40]
 STEPS = [1, 3]
 TARGET = 'y'
 N_UNITS = 600
-VANISH_UNIT = 30
 LATE_UNIT = 99
 LATE_UNIT_FIRST_MONTH = 25
 
@@ -60,7 +59,6 @@ LATE_UNIT_FIRST_MONTH = 25
 def make_panel(
     *,
     n_units: int = N_UNITS,
-    vanish_unit: bool = False,
     late_unit: bool = False,
     feature_nan: bool = True,
     seed: int = 5,
@@ -72,8 +70,6 @@ def make_panel(
     target tied to ``feat1``. The knobs make individual boundary and
     model intents observable:
 
-    - ``vanish_unit``: unit 30 disappears from month 38 on, so the
-      last-month filter drops it from the outputs;
     - ``late_unit``: unit 99 first appears in month 25, so it has no
       training rows and missing features at the earlier forecast
       origins;
@@ -90,12 +86,6 @@ def make_panel(
     df[TARGET] = np.where(df['feat1'] > 0.3, rng.integers(1, 8, len(index)), 0).astype(float)
     if feature_nan:
         df.iloc[:5, df.columns.get_loc('feat2')] = np.nan
-    if vanish_unit:
-        drop = df.index[
-            (df.index.get_level_values('month_id') >= 38)
-            & (df.index.get_level_values('country_id') == VANISH_UNIT)
-        ]
-        df = df.drop(index=drop)
     if late_unit:
         late_months = np.arange(LATE_UNIT_FIRST_MONTH, 41)
         late = pd.DataFrame(

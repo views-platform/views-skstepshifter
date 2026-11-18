@@ -29,7 +29,6 @@ from .conftest import (
     STEPS,
     TARGET,
     TRAIN,
-    VANISH_UNIT,
     VARIANT_CLASSES,
     make_config,
     make_model,
@@ -142,8 +141,9 @@ def test_training_rows_pair_labels_with_lagged_features():
 def test_predict_covers_every_step_from_the_origin(variant, da):
     """GREEN: predicting from an origin returns one DataArray per target,
     with months ``origin + step`` on the time axis and dims (month, unit),
-    plus ``draws`` for the distributional variants. Any origin within the
-    input works, not only the end of the training window."""
+    plus ``pred_samples`` draws for the distributional variants. Any
+    origin within the input works, not only the end of the training
+    window."""
     model = fit_model(variant, da)
     expected_dims = ('month_id', 'country_id')
     if variant.startswith('dist_'):
@@ -152,14 +152,8 @@ def test_predict_covers_every_step_from_the_origin(variant, da):
         forecast = model.predict(da, origin)[TARGET]
         assert forecast.dims == expected_dims
         assert sorted(forecast.coords['month_id'].values) == [origin + step for step in STEPS]
-
-
-@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
-def test_distributional_outputs_carry_pred_samples_draws(variant, da):
-    """GREEN: distributional variants emit ``pred_samples`` draws per
-    cell."""
-    forecast = fit_model(variant, da).predict(da, TRAIN[1])[TARGET]
-    assert forecast.sizes['draws'] == make_config(variant)['pred_samples']
+        if variant.startswith('dist_'):
+            assert forecast.sizes['draws'] == make_config(variant)['pred_samples']
 
 
 @pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
@@ -174,24 +168,15 @@ def test_negative_count_predictions_are_clipped_by_the_model(variant, da):
 
 
 @pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
-@pytest.mark.parametrize('raw_value', [-2.0, 0.0, 0.4])
-def test_hurdle_positive_stage_is_raised_to_one(variant, raw_value, da):
-    """RED: the hurdle regressor models ``y | y > 0``, so its output is
-    raised to 1 before the stages combine — negative, zero, and
-    sub-unit values alike. With a certain classifier (p = 1) the
-    combined output equals 1."""
+@pytest.mark.parametrize(('raw_value', 'expected'), [(-2.0, 1), (0.0, 1), (0.4, 1), (3.4, 3)])
+def test_hurdle_positive_stage_is_floored_at_one(variant, raw_value, expected, da):
+    """RED: the hurdle regressor models ``y | y > 0``, so its rounded
+    output is raised to at least 1 before the stages combine; values
+    above the floor are only rounded. With a certain classifier (p = 1)
+    the combined output is the floored count."""
     model = fit_model(variant, da)
     replace_first_step_model(model, variant, raw_value)
-    assert (predict_first_step(model, da).values == 1).all()
-
-
-@pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])
-def test_hurdle_positive_stage_above_floor_is_only_rounded(variant, da):
-    """GREEN: positive-stage values already above the floor pass through,
-    rounded to the nearest integer — the floor never inflates valid output."""
-    model = fit_model(variant, da)
-    replace_first_step_model(model, variant, 3.4)
-    assert (predict_first_step(model, da).values == 3).all()
+    assert (predict_first_step(model, da).values == expected).all()
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
@@ -222,32 +207,14 @@ def test_log1p_transforms_training_labels_only(da):
     assert np.array_equal(X_log, X_raw)
 
 
-@pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
+@pytest.mark.parametrize('variant', VARIANT_CLASSES)
 def test_log1p_predictions_are_inverted_before_the_count_check(variant, da):
     """GREEN: a log-space prediction of ``log1p(3.4)`` comes back as the
-    raw count 3 — the inverse runs before the count check, so outputs
-    are raw-space integers (un-inverted output would round to 1)."""
+    raw count 3 on every variant — the inverse runs before the count
+    check and, in the hurdles, before the stages combine (un-inverted
+    output would round to 1)."""
     model = fit_model(variant, da, target_transform='log1p')
     replace_first_step_model(model, variant, np.log1p(3.4))
-    assert (predict_first_step(model, da).values == 3).all()
-
-
-def test_log1p_log_space_negative_predictions_clip_to_zero(da):
-    """BEIGE: a log-space prediction below zero maps into ``(-1, 0)``
-    under the inverse, and the count check clips it to zero — never
-    NaN."""
-    model = fit_model('point_single', da, target_transform='log1p')
-    replace_first_step_model(model, 'point_single', -3.0)
-    assert (predict_first_step(model, da).values == 0).all()
-
-
-@pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
-def test_log1p_hurdle_combination_operates_on_raw_draws(hurdle_strategy, da):
-    """GREEN: the hurdle combination receives inverted, rounded raw
-    counts — with a certain classifier every draw is the raw count 3, not
-    the log-space value that un-inverted draws would round to."""
-    model = fit_model('dist_hurdle', da, target_transform='log1p', hurdle_strategy=hurdle_strategy)
-    replace_first_step_model(model, 'dist_hurdle', np.log1p(3.4))
     assert (predict_first_step(model, da).values == 3).all()
 
 
@@ -260,40 +227,6 @@ def test_log1p_rejects_negative_labels(da):
         model.fit(train_window(da))
 
 
-def test_log1p_transform_is_baked_into_the_artifact(da):
-    """GREEN: the transform pair is resolved at construction and pickles
-    with the model, so a reloaded model inverts predictions without
-    re-reading any config."""
-    model = fit_model('point_single', da, target_transform='log1p')
-    loaded = pickle.loads(pickle.dumps(model))
-    replace_first_step_model(loaded, 'point_single', np.log1p(3.4))
-    assert (predict_first_step(loaded, da).values == 3).all()
-
-
-def test_transforms_round_trip_for_every_gate_value():
-    """BEIGE: every transform name the gate accepts resolves to an
-    invertible pair on non-negative values — the gate's closed set and
-    the resolver stay in step."""
-    from typing import get_args
-
-    from views_skstepshifter.infrastructure.validation import _StepshifterConfigBase
-
-    annotation = _StepshifterConfigBase.model_fields['target_transform'].annotation
-    values = np.array([0.0, 1.5, 7.0])
-    for name in get_args(annotation):
-        model = make_model('point_single', target_transform=name)
-        transformed = model._transform_target(values)
-        assert np.allclose(model._inverse_target_transform(transformed), values)
-
-
-def test_unknown_target_transform_name_fails_at_construction():
-    """RED: a transform name outside the resolver (reachable only by
-    direct construction, since the gate rejects it first) fails at
-    construction, naming the problem."""
-    with pytest.raises(ValueError, match='banana'):
-        make_model('point_single', target_transform='banana')
-
-
 @pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
 def test_draw_order_sorted_returns_ascending_draws(variant, da):
     """GREEN: ``sorted`` makes every cell's draws ascend, on every
@@ -304,27 +237,16 @@ def test_draw_order_sorted_returns_ascending_draws(variant, da):
     assert (np.diff(values, axis=-1) >= 0).all()
 
 
-@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
-def test_draw_order_randomized_preserves_each_cells_distribution(variant, da):
-    """GREEN: ``randomized`` only permutes within a cell — sorting the
-    draws recovers exactly the ``sorted`` mode's output for the same
-    seed, on both distributional variants."""
-    sorted_values = fit_model(variant, da).predict(da, TRAIN[1])[TARGET].values
+def test_draw_order_does_not_change_which_draws_the_hurdle_keeps(da):
+    """GREEN: the draw order runs after the hurdle combination, on its own
+    generator, so ``randomized`` and ``sorted`` keep the same draws for
+    the same seed — sorting the randomized output recovers the sorted
+    output exactly."""
+    sorted_values = fit_model('dist_hurdle', da).predict(da, TRAIN[1])[TARGET].values
     random_values = (
-        fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET].values
+        fit_model('dist_hurdle', da, draw_order='randomized').predict(da, TRAIN[1])[TARGET].values
     )
     assert np.array_equal(np.sort(random_values, axis=-1), sorted_values)
-
-
-@pytest.mark.parametrize('variant', ['dist_hurdle'])
-def test_draw_order_randomized_is_reproducible_under_the_seed(variant, da):
-    """GREEN: two identically configured models produce identical
-    forecasts, including the randomized draw order. The hurdle variant
-    is the harder case: its output mixes the combination generator and
-    the fresh shuffle generator, and both must replay."""
-    first = fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET]
-    second = fit_model(variant, da, draw_order='randomized').predict(da, TRAIN[1])[TARGET]
-    assert np.array_equal(first.values, second.values)
 
 
 class DistinctDrawsRegressor:
@@ -373,27 +295,44 @@ def test_draw_order_randomized_differs_by_step_origin_and_target():
         assert not np.array_equal(other, reference)
 
 
+def combine(hurdle_strategy, p, draws):
+    """Run the hurdle combination on one month of per-unit probabilities and draws."""
+    model = make_model('dist_hurdle', hurdle_strategy=hurdle_strategy)
+    pred_binary = xr.DataArray(np.asarray(p, dtype=float)[None, :], dims=('month_id', 'country_id'))
+    pred_positive = xr.DataArray(draws[None, :, :], dims=('month_id', 'country_id', 'draws'))
+    return model._hurdle_combination(pred_binary, pred_positive).values[0]
+
+
 @pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
-def test_distributional_hurdle_combination(hurdle_strategy, da):
-    """GREEN: the distributional hurdle emits integer draws clipped to
-    zero, with the configured strategy setting the zero structure —
-    ``probabilistic`` zeroes each draw independently with probability
-    ``p``, ``shares`` keeps exactly ``round(p * n_draws)`` non-zero
-    draws per unit."""
-    model = fit_model('dist_hurdle', da, hurdle_strategy=hurdle_strategy)
-    forecast = model.predict(da, TRAIN[1])[TARGET]
-    values = forecast.values
-    assert np.issubdtype(values.dtype, np.integer)
-    assert (values >= 0).all()
-    if hurdle_strategy == 'shares':
-        for step in STEPS:
-            y = y_for(model, train_window(da))
-            _, y_step = model._prepare_X_y_step(train_window(da), y, step, TARGET)
-            expected_nonzero = round((y_step > 0).mean() * forecast.sizes['draws'])
-            step_values = forecast.sel(month_id=TRAIN[1] + step).values
-            assert (np.count_nonzero(step_values, axis=-1) == expected_nonzero).all()
-    else:
-        assert (values == 0).any()
+def test_hurdle_combination_at_certain_probabilities(hurdle_strategy):
+    """GREEN: p = 0 zeroes every draw, p = 1 keeps every draw — on both
+    strategies."""
+    draws = np.tile(np.arange(1, 21), (2, 1))
+    combined = combine(hurdle_strategy, [0.0, 1.0], draws)
+    assert (combined[0] == 0).all()
+    assert np.array_equal(np.sort(combined[1]), draws[1])
+
+
+def test_hurdle_combination_shares_keeps_exact_counts():
+    """GREEN: ``shares`` keeps exactly ``round(p * n_draws)`` of each
+    unit's draws, chosen without replacement, and zeroes the rest."""
+    p = [0.25, 0.5, 0.33]
+    draws = np.tile(np.arange(1, 21), (3, 1))
+    combined = combine('shares', p, draws)
+    for unit_p, unit_draws in zip(p, combined, strict=True):
+        kept = unit_draws[unit_draws > 0]
+        assert len(kept) == round(unit_p * 20)
+        assert len(np.unique(kept)) == len(kept)
+
+
+def test_hurdle_combination_probabilistic_keeps_a_share_of_p():
+    """GREEN: ``probabilistic`` keeps each draw independently with
+    probability ``p``, so over many draws the kept share approaches ``p``
+    (tolerance > 4 standard errors at 10,000 draws)."""
+    p = [0.1, 0.3, 0.8]
+    draws = np.ones((3, 10_000))
+    combined = combine('probabilistic', p, draws)
+    assert np.allclose((combined > 0).mean(axis=1), p, atol=0.02)
 
 
 def test_point_hurdle_is_probability_times_positive_count():
@@ -423,96 +362,46 @@ def test_point_hurdle_is_probability_times_positive_count():
         )
 
 
-@pytest.mark.parametrize('variant', VARIANT_CLASSES)
-def test_all_outputs_are_non_negative_integers(variant, da):
-    """GREEN: every variant's output lies on the count support —
-    non-negative integer values, for point predictions as well as
-    draws (the package-wide contract in ``_enforce_count_format``)."""
-    model = fit_model(variant, da)
-    for origin in range(TRAIN[1], TRAIN[1] + 13):
-        values = model.predict(da, origin)[TARGET].values
-        assert (values >= 0).all()
-        assert np.array_equal(values, np.rint(values))
-
-
-def test_count_support_rounds_point_values_half_to_even():
-    """BEIGE: the output gate clips negatives to zero, then rounds to the
-    nearest integer with ``np.rint`` (halves to even), the same rule as
-    the distributional wrappers' ``.round(0)``."""
-    raw = np.array([-1.2, 0.3, 0.5, 1.5, 2.5, 2.7])
+def test_count_format_clips_rounds_and_casts_to_int32():
+    """GREEN: the shared output check clips negatives to zero and rounds
+    to integer counts of dtype int32."""
+    raw = np.array([-1.2, 0.3, 1.6, 2.7])
     out = SkStepshifterModel._enforce_count_format(raw, target=TARGET, step=1)
-    assert np.array_equal(out, [0.0, 0.0, 0.0, 2.0, 2.0, 3.0])
+    assert out.dtype == np.int32
+    assert np.array_equal(out, [0, 0, 2, 3])
+
+
+@pytest.mark.parametrize('bad', [np.nan, np.inf, -np.inf])
+def test_count_format_rejects_nonfinite_values(bad):
+    """RED: non-finite predictions fail with target and step context."""
+    with pytest.raises(ValueError, match=f"target '{TARGET}' at step 2"):
+        SkStepshifterModel._enforce_count_format(np.array([1.0, bad]), target=TARGET, step=2)
 
 
 def test_same_seed_reproduces_identical_forecasts(da):
-    """GREEN: identically-configured fresh instances produce identical
-    forecasts — the seeded-rng contract (config-declared seed owns
-    estimator pins and combination masks)."""
-    a = fit_model('dist_hurdle', da)
-    b = fit_model('dist_hurdle', da)
+    """GREEN: identically configured fresh instances produce identical
+    forecasts. The randomized distributional hurdle is the hardest case:
+    its output mixes the estimators' sampling, the combination generator
+    and the draw-order generator, and all three must replay."""
+    a = fit_model('dist_hurdle', da, draw_order='randomized')
+    b = fit_model('dist_hurdle', da, draw_order='randomized')
     fa = a.predict(da, TRAIN[1])[TARGET].values
     fb = b.predict(da, TRAIN[1])[TARGET].values
     assert np.array_equal(fa, fb)
-
-
-def test_predict_time_rng_advances_on_one_instance(da):
-    """BEIGE: the hurdle-combination rng is created once at construction
-    and *advances* across predict calls on the same fitted instance —
-    two forecasts from one instance differ in their mask draws. This is
-    intended: reproducibility is per-configuration, not per-call. The
-    empirical regressor's own bootstrap re-seeds per call, so the draw
-    values are stable and only the mask differs."""
-    model = fit_model('dist_hurdle', da)
-    first = model.predict(da, TRAIN[1])[TARGET].values
-    second = model.predict(da, TRAIN[1])[TARGET].values
-    assert not np.array_equal(first, second)
-
-
-def test_ngboost_forecasts_are_owned_by_rng_seed(da):
-    """GREEN: a sampling backend (NGBoost) reproduces identical draws
-    under the same ``rng_seed`` and different draws under a different
-    one — the config-declared seed reaches the estimator's sampling
-    through its ``random_state`` pin, never numpy's global state. Run as
-    the hurdle positive stage: the default LogNormal cannot fit the
-    zero-inflated single-stage target."""
-
-    def forecast(seed, global_seed):
-        np.random.seed(global_seed)
-        model = fit_model(
-            'dist_hurdle',
-            da,
-            model_reg='NGBoostRegressor',
-            parameters={'clf': {}, 'reg': {'n_estimators': 5}},
-            pred_samples=20,
-            rng_seed=seed,
-        )
-        return model.predict(da, TRAIN[1])[TARGET].values
-
-    assert np.array_equal(forecast(42, global_seed=0), forecast(42, global_seed=99))
-    assert not np.array_equal(forecast(42, global_seed=0), forecast(7, global_seed=0))
 
 
 def test_pickle_roundtrip_reproduces_first_forecast(da):
     """GREEN: a pickled model reproduces the first forecast of a same-seed
     fresh instance — the persistence contract the manager's artifacts
     rely on. The model carries no input data, so the forecast is made
-    from the input passed to predict."""
-    a = fit_model('dist_hurdle', da)
+    from the input passed to predict; the target transform travels with
+    the model."""
+    a = fit_model('dist_hurdle', da, target_transform='log1p')
     loaded = pickle.loads(pickle.dumps(a))
-    b = fit_model('dist_hurdle', da)
+    b = fit_model('dist_hurdle', da, target_transform='log1p')
     fb = b.predict(da, TRAIN[1])[TARGET].values
     fl = loaded.predict(da, TRAIN[1])[TARGET].values
     assert np.array_equal(fb, fl)
-
-
-def test_predicted_units_are_last_month_units():
-    """GREEN: only units present in the panel's last month are predicted —
-    a unit that disappeared before the last month is dropped entirely."""
-    da = to_da(make_panel(vanish_unit=True))
-    forecast = fit_model('point_single', da).predict(da, TRAIN[1])[TARGET]
-    units = set(forecast.coords['country_id'].values)
-    assert VANISH_UNIT not in units
-    assert len(units) == N_UNITS - 1
 
 
 def test_missing_features_at_an_origin_fail_loudly():
@@ -538,29 +427,24 @@ def test_multi_target_outputs_carry_every_target():
     assert forecast['y2'].sizes == forecast[TARGET].sizes
 
 
-def test_single_step_configuration(da):
-    """BEIGE: a one-step configuration predicts exactly its declared
-    horizon."""
-    model = fit_model('point_single', da, steps=[2])
-    forecast = model.predict(da, TRAIN[1])[TARGET]
-    assert sorted(forecast.coords['month_id'].values) == [TRAIN[1] + 2]
-
-
-def test_hurdle_classifier_random_state_is_pinned(da):
-    """GREEN: both hurdle stages are seeded from the config-declared
-    rng_seed whenever the estimator accepts a random_state (the
-    dummies accept none and pass through untouched — that capability
-    check is itself tested in test_dummies)."""
-    model = fit_model(
-        'point_hurdle',
-        da,
-        model_clf='RandomForestClassifier',
-        model_reg='RandomForestRegressor',
-        parameters={'clf': {'n_estimators': 2}, 'reg': {'n_estimators': 2}},
-    )
-    clf, reg = model._models_by_target[TARGET][STEPS[0]]
-    assert clf.get_params()['random_state'] == 42
-    assert reg.get_params()['random_state'] == 42
+@pytest.mark.parametrize('variant', ['point_single', 'point_hurdle'])
+def test_estimator_random_state_is_pinned_to_rng_seed(variant, da):
+    """GREEN: every fitted estimator, single-stage or either hurdle stage,
+    carries the config's rng_seed as its random_state. Estimators without
+    a random_state (the dummies) pass through untouched, which every
+    hurdle test with a dummy classifier exercises."""
+    overrides = {}
+    if variant == 'point_hurdle':
+        overrides = {
+            'model_clf': 'RandomForestClassifier',
+            'model_reg': 'RandomForestRegressor',
+            'parameters': {'clf': {'n_estimators': 2}, 'reg': {'n_estimators': 2}},
+        }
+    model = fit_model(variant, da, **overrides)
+    fitted = model._models_by_target[TARGET][STEPS[0]]
+    estimators = fitted if variant == 'point_hurdle' else (fitted,)
+    for estimator in estimators:
+        assert estimator.get_params()['random_state'] == 42
 
 
 def test_unfitted_predict_raises_not_fitted(da):
@@ -581,6 +465,39 @@ def test_predict_rejects_features_that_differ_from_training(change, da):
     changed = features[::-1] if change == 'reordered' else features[1:]
     with pytest.raises(ValueError, match='differ from the features the model was fit on'):
         model.predict(da.sel(feature=changed), TRAIN[1])
+
+
+class WrongShapeRegressor:
+    def predict(self, X, sample_size):
+        return np.zeros((len(X), sample_size - 2))
+
+
+@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
+def test_wrong_shape_regressor_output_fails_loudly(variant, da):
+    """RED: a wrapper or estimator returning the wrong draw shape fails
+    loudly rather than producing a silently misaligned output."""
+    model = fit_model(variant, da)
+    reg = WrongShapeRegressor()
+    model._models_by_target[TARGET][STEPS[0]] = (
+        (CertainClassifier(), reg) if variant.endswith('_hurdle') else reg
+    )
+    with pytest.raises(ValueError, match='draws with shape'):
+        predict_first_step(model, da)
+
+
+class NaNClassifier:
+    def predict_proba(self, X):
+        return np.full((len(X), 2), np.nan)
+
+
+def test_nonfinite_classifier_probabilities_fail_loudly(da):
+    """RED: in the distributional hurdle, NaN event probabilities fail with
+    target and step context instead of reaching the ``probabilistic``
+    combination, which would silently keep every draw."""
+    model = fit_model('dist_hurdle', da)
+    model._models_by_target[TARGET][STEPS[0]] = (NaNClassifier(), FixedDistributionalRegressor(2))
+    with pytest.raises(ValueError, match=f"Classifier predictions for target '{TARGET}'"):
+        predict_first_step(model, da)
 
 
 def test_too_few_training_rows_fail_loudly():

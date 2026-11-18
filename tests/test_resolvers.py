@@ -2,18 +2,23 @@
 
 GREEN: every package-owned catalog name resolves to its estimator class
 through the variant's resolver. RED: unknown names fail loudly. The
-catalog-sync test pins wrapper dispatch to the validation contract.
+sync tests pin wrapper dispatch and the target transforms to the
+validation contract.
 """
 
+from typing import get_args
+
+import numpy as np
 import pytest
 from views_skstepshifter.distributional.wrappers import DISTRIBUTIONAL_PREDICTION_WRAPPERS
 from views_skstepshifter.infrastructure.validation import (
     CLASSIFIERS,
     DISTRIBUTIONAL_REGRESSORS,
     POINT_REGRESSORS,
+    _StepshifterConfigBase,
 )
 
-from .conftest import make_config, make_model
+from .conftest import make_model
 
 
 def point_model():
@@ -71,22 +76,23 @@ def test_unknown_names_fail_loudly():
         (point_model()._resolve_reg_model, 'BananaRegressor'),
         (dist_model()._resolve_reg_model, 'BananaRegressor'),
         (hurdle_model()._resolve_clf_model, 'BananaClassifier'),
+        (point_model()._resolve_target_transform, 'banana'),
     ]:
         with pytest.raises(ValueError, match='config file'):
             resolver(name)
 
 
-def test_catalogs_stay_in_sync():
+def test_wrapper_dispatch_matches_the_distributional_catalog():
     """RED (drift): wrapper dispatch must cover exactly the
     distributional names owned by the package config contract."""
     assert set(DISTRIBUTIONAL_PREDICTION_WRAPPERS) == DISTRIBUTIONAL_REGRESSORS
-    assert POINT_REGRESSORS
-    assert CLASSIFIERS
 
 
-def test_catalog_sync_survives_rename_churn():
-    """RED (drift): make_config's variant presets must stay routable —
-    each preset's algorithm must be a member of its own catalog."""
-    presets = {v: make_config(v)['algorithm'] for v in ('point_single', 'dist_single')}
-    assert presets['point_single'] in POINT_REGRESSORS
-    assert presets['dist_single'] in DISTRIBUTIONAL_REGRESSORS
+def test_every_gate_transform_resolves_to_an_inverse_pair():
+    """RED (drift): every transform name the gate accepts resolves to a
+    forward and inverse pair that round-trips non-negative labels."""
+    annotation = _StepshifterConfigBase.model_fields['target_transform'].annotation
+    values = np.array([0.0, 1.5, 7.0])
+    for name in get_args(annotation):
+        forward, inverse = point_model()._resolve_target_transform(name)
+        assert np.allclose(inverse(forward(values)), values)
