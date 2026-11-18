@@ -117,7 +117,10 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             name=f'pred_{target}',
         )
 
-        return self._hurdle_combination(preds_clf, preds_reg)
+        combined = self._hurdle_combination(preds_clf, preds_reg)
+        # Order once on the combined (month, unit, draws) array, independently per cell
+        self._order_draws(combined.data, step=step, feature_month=feature_month, target=target)
+        return combined
 
     def _hurdle_combination(
         self,
@@ -160,9 +163,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 zeroes = np.zeros(n_zero)
                 non_zeroes = rng.choice(draws, size=n_non_zero, replace=False)
                 combined = np.concatenate([zeroes, non_zeroes])
-            combined = np.clip(combined.astype(np.int32), 0, None)
-            self._order_draws(combined)
-            return combined
+            return np.clip(combined.astype(np.int32), 0, None)
 
         combined = xr.apply_ufunc(
             hurdle_draws,

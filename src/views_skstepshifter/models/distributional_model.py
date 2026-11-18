@@ -41,24 +41,34 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         self._model_reg = config['model_reg']
         self._draw_order = config['draw_order']
 
-    def _order_draws(self, draws: np.ndarray) -> None:
+    def _order_draws(
+        self, draws: np.ndarray, *, step: int, feature_month: int, target: str
+    ) -> None:
         """Order each cell's draws in place per the declared ``draw_order``.
 
         Both orders are permutations within a cell, so the per-cell
-        distribution is unchanged. ``draws`` is modified in place; both
+        distribution is unchanged. ``"randomized"`` permutes every cell
+        independently, with a generator derived from ``rng_seed``, the
+        target, the origin and the step: draw positions carry no information
+        across cells, steps, origins or targets, and the same seed still
+        reproduces the same forecast. ``draws`` is modified in place; both
         call sites pass freshly built arrays.
 
         Args:
             draws (np.ndarray): Integer draws, with the draws on the last
                 axis.
+            step (int): Forecast step of the draws.
+            feature_month (int): Forecast origin of the draws.
+            target (str): Target of the draws.
         """
         if self._draw_order == 'sorted':
             draws.sort(axis=-1)
             return
-        # A fresh generator per call, keeping the ordering separate from
-        # the modelling pseudorandomness.
-        rng = np.random.default_rng(self._rng_seed)
-        rng.shuffle(draws, axis=-1)
+        # A generator per call, separate from the modelling pseudorandomness
+        # and distinct for every target, origin and step
+        seed = [self._rng_seed, self.targets.index(target), feature_month, step]
+        rng = np.random.default_rng(seed)
+        rng.permuted(draws, axis=-1, out=draws)
 
     def _resolve_reg_model(self, func_name: str) -> type:
         """Return the estimator class for a distributional regressor name.
@@ -146,7 +156,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             )
         preds_raw = self._inverse_target_transform(preds_raw)
         preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
-        self._order_draws(preds_raw)
+        self._order_draws(preds_raw, step=step, feature_month=feature_month, target=target)
 
         return xr.DataArray(
             data=preds_raw[np.newaxis, :, :],

@@ -72,11 +72,12 @@ own, used only for the distributional hurdle combination.
 
 `draw_order` sets the position convention of the `pred_samples` draws, required on the
 distributional variants: `"sorted"` emits each cell's draws ascending — zeros first, then the
-non-zero draws — identically on every backend; `"randomized"` shuffles each cell's draws.
-Both are permutations within a cell: the per-cell distribution, and every per-cell metric, are
-the same either way. `"randomized"` shuffles with a fresh generator seeded from `rng_seed` per
-prediction, like the estimators' own prediction-time sampling, so the declared order never
-changes which draws the hurdle combination keeps.
+non-zero draws — identically on every backend; `"randomized"` permutes each cell's draws
+independently. Both are permutations within a cell: the per-cell distribution, and every per-cell
+metric, are the same either way. `"randomized"` uses a generator derived from `rng_seed`, the
+target, the origin and the step, separate from the modelling pseudorandomness: the same seed
+reproduces the same order, no two cells, steps, origins or targets share a permutation, and the
+declared order never changes which draws the hurdle combination keeps.
 
 - **With `"sorted"`**, draw `j` is the `j`-th smallest draw in every cell, step, target and
   model — positional links are real and intended, and combining draws by index across models

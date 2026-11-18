@@ -327,6 +327,52 @@ def test_draw_order_randomized_is_reproducible_under_the_seed(variant, da):
     assert np.array_equal(first.values, second.values)
 
 
+class DistinctDrawsRegressor:
+    """Returns the draws 1, 2, ..., sample_size for every row, so any reordering is visible."""
+
+    def predict(self, X, sample_size):
+        return np.tile(np.arange(1, sample_size + 1, dtype=float), (len(X), 1))
+
+
+@pytest.mark.parametrize('variant', ['dist_single', 'dist_hurdle'])
+def test_draw_order_randomized_permutes_each_cell_independently(variant, da):
+    """RED: ``randomized`` gives every cell its own permutation. A single
+    permutation shared by all cells would keep draw j at the same rank
+    everywhere, which is exactly the positional link the mode promises to
+    remove."""
+    model = fit_model(variant, da, draw_order='randomized')
+    reg = DistinctDrawsRegressor()
+    model._models_by_target[TARGET][STEPS[0]] = (
+        (CertainClassifier(), reg) if variant.endswith('_hurdle') else reg
+    )
+    draws = predict_first_step(model, da).values[0]
+    n_draws = draws.shape[-1]
+    assert np.array_equal(
+        np.sort(draws, axis=-1), np.tile(np.arange(1, n_draws + 1), (len(draws), 1))
+    )
+    assert len(np.unique(draws, axis=0)) > 1
+
+
+def test_draw_order_randomized_differs_by_step_origin_and_target():
+    """RED: the shuffle generator is derived per call, so steps, origins and
+    targets do not share permutations, while identical calls reproduce."""
+    model = make_model('dist_single', draw_order='randomized', regression_targets=[TARGET, 'y2'])
+
+    def order(step, feature_month, target):
+        draws = np.tile(np.arange(50), (20, 1))
+        model._order_draws(draws, step=step, feature_month=feature_month, target=target)
+        return draws
+
+    reference = order(1, TRAIN[1], TARGET)
+    assert np.array_equal(order(1, TRAIN[1], TARGET), reference)
+    for other in (
+        order(2, TRAIN[1], TARGET),
+        order(1, TRAIN[1] + 1, TARGET),
+        order(1, TRAIN[1], 'y2'),
+    ):
+        assert not np.array_equal(other, reference)
+
+
 @pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
 def test_distributional_hurdle_combination(hurdle_strategy, da):
     """GREEN: the distributional hurdle emits integer draws clipped to
