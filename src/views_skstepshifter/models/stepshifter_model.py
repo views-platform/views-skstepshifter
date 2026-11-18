@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,19 @@ from sklearn.utils.validation import check_is_fitted
 from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
+
+
+# Target transform functions
+def _identity(values: xr.DataArray | np.ndarray) -> xr.DataArray | np.ndarray:
+    """Return the values unchanged."""
+    return values
+
+
+def _log1p(values: xr.DataArray | np.ndarray) -> xr.DataArray | np.ndarray:
+    """Return ``log1p`` of the values, rejecting negative labels."""
+    if np.any(values < 0):
+        raise ValueError('log1p target transform received negative labels')
+    return np.log1p(values)
 
 
 class SkStepshifterModel(BaseEstimator):
@@ -47,6 +61,8 @@ class SkStepshifterModel(BaseEstimator):
             non-negative integer counts.
         _resolve_reg_model: Return the estimator class for a point
             regressor name.
+        _resolve_target_transform: Return the forward and inverse target
+            transform for a transform name.
         _prepare_X_y_step: Build the feature matrix and labels for one
             forecast step.
         _fit_by_step: Fit one estimator per forecast step for a target.
@@ -64,6 +80,9 @@ class SkStepshifterModel(BaseEstimator):
         # setup storage of fitted models
         self._models_by_target: dict[str, dict[int, object]] = {}
         self._targets = config['regression_targets']
+
+        transform_funcs = self._resolve_target_transform(config['target_transform'])
+        self._transform_target, self._inverse_target_transform = transform_funcs
 
         self._rng_seed = config['rng_seed']
         self.rng = np.random.default_rng(self._rng_seed)
@@ -144,8 +163,30 @@ class SkStepshifterModel(BaseEstimator):
                     f'Change the model in the config file.'
                 )
 
+    def _resolve_target_transform(self, target_transform: str) -> tuple[Callable, Callable]:
+        """Return the forward and inverse target transform for a transform name.
+
+        Raises:
+            ValueError: If the name is not a supported target transform.
+        """
+        match target_transform:
+            case 'identity':
+                return _identity, _identity
+            case 'log1p':
+                return _log1p, np.expm1
+            case _:
+                raise ValueError(
+                    f'Target transform {target_transform!r} is not supported now. '
+                    f'Change target_transform in the config file.'
+                )
+
     def _prepare_X_y_step(
-        self, da: xr.DataArray, step: int, target: str, data_threshold: int = 10000
+        self,
+        X: xr.DataArray,
+        y: xr.DataArray,
+        step: int,
+        target: str,
+        data_threshold: int = 10000,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Build the feature matrix and labels for one forecast step.
 
@@ -158,9 +199,12 @@ class SkStepshifterModel(BaseEstimator):
         happens after this, in ``_fit_by_step``.
 
         Args:
-            da (xr.DataArray): Training data with dims (month, unit, feature).
+            X (xr.DataArray): Training features with dims (month, unit,
+                feature). Transforms never touch them.
+            y (xr.DataArray): The target column's labels, in the declared
+                transform's space, with dims (month, unit).
             step (int): Forecast step, i.e. the covariate lag.
-            target (str): Target column to use as the label.
+            target (str): Target column name, for error context.
             data_threshold (int): Minimum number of complete rows the
                 step must provide.
 
@@ -172,11 +216,11 @@ class SkStepshifterModel(BaseEstimator):
             ValueError: If fewer than ``data_threshold`` complete rows
                 remain.
         """
-        # labels from month t, features from month t - step
-        X = da.isel({self._time: slice(None, -step)})
-        y = da.sel(feature=target).isel({self._time: slice(step, None)})
-        X_step = X.values.reshape(-1, X.sizes['feature'])
-        y_step = y.values.reshape(-1)
+        # features from month t - step, labels from month t
+        X_lagged = X.isel({self._time: slice(None, -step)})
+        X_step = X_lagged.values.reshape(-1, X_lagged.sizes['feature'])
+        y_step = y.isel({self._time: slice(step, None)})
+        y_step = y_step.values.reshape(-1)
 
         keep = ~np.isnan(y_step)
         X_step, y_step = X_step[keep], y_step[keep]
@@ -197,19 +241,23 @@ class SkStepshifterModel(BaseEstimator):
             )
         return X_step, y_step
 
-    def _fit_by_step(self, da: xr.DataArray, target: str) -> dict[int, Any]:
+    def _fit_by_step(self, X: xr.DataArray, y: xr.DataArray, target: str) -> dict[int, Any]:
         """Fit one estimator per forecast step for a target.
 
         Args:
-            da (xr.DataArray): Training data with dims (month, unit, feature).
-            target (str): Target column to fit.
+            X (xr.DataArray): Training features with dims (month, unit,
+                feature).
+            y (xr.DataArray): The target column's labels, in the declared
+                transform's space, with dims (month, unit).
+            target (str): Target column name, for progress and error
+                messages.
 
         Returns:
             dict[int, Any]: The fitted estimators, keyed by step.
         """
         step_models = {}
         for step in tqdm(self.steps, desc=f'fits for {target}'):
-            X_step, y_step = self._prepare_X_y_step(da, step, target)
+            X_step, y_step = self._prepare_X_y_step(X, y, step, target)
             model = self._set_random_state(self._reg(**self._reg_params))
             model.fit(X_step, y_step)
             step_models[step] = model
@@ -218,6 +266,9 @@ class SkStepshifterModel(BaseEstimator):
     def fit(self, da: xr.DataArray) -> None:
         """Fit the estimators for all forecast steps and targets.
 
+        For each target, creates X, y, applies the specified `target_transform`
+        and passes them on the stepwise fit method. Stores fit attributes.
+        
         Args:
             da (xr.DataArray): Training data with dims (month, unit, feature),
                 ending at the last month of the training window.
@@ -232,7 +283,8 @@ class SkStepshifterModel(BaseEstimator):
         self._features = da['feature'].values
 
         for target in self.targets:
-            self._models_by_target[target] = self._fit_by_step(da, target)
+            y = self._transform_target(da.sel(feature=target))
+            self._models_by_target[target] = self._fit_by_step(da, y, target)
 
         self.is_fitted_ = True
 
@@ -265,6 +317,7 @@ class SkStepshifterModel(BaseEstimator):
         model = self._models_by_target[target][step]
 
         preds_raw = np.asarray(model.predict(X.values))  # type: ignore
+        preds_raw = self._inverse_target_transform(preds_raw)
         preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
 
         output_month = feature_month + step

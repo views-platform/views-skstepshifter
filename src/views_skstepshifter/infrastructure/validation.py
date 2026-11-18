@@ -48,7 +48,6 @@ ClassifierName = Literal[
     'DummyClassifier',
     'TabICLClassifier',
 ]
-
 POINT_REGRESSORS = frozenset(get_args(PointRegressorName))
 DISTRIBUTIONAL_REGRESSORS = frozenset(get_args(DistributionalRegressorName))
 CLASSIFIERS = frozenset(get_args(ClassifierName))
@@ -106,6 +105,7 @@ class _StepshifterConfigBase(BaseModel):
     parameters: Mapping[str, Any]
     rng_seed: int = Field(ge=0)
     regression_targets: list[str] = Field(min_length=1)
+    target_transform: Literal['identity', 'log1p']
 
     @field_validator('rng_seed', mode='before')
     @classmethod

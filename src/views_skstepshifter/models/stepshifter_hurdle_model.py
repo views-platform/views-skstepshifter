@@ -86,7 +86,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
                 )
 
     def _fit_by_step(
-        self, da: xr.DataArray, target: str, pos_threshold: int = 1000
+        self, X: xr.DataArray, y: xr.DataArray, target: str, pos_threshold: int = 1000
     ) -> dict[int, Any]:
         """Fit the classifier and the regressor for each forecast step of a target.
 
@@ -94,8 +94,12 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         The regressor is fit on the positive rows only.
 
         Args:
-            da (xr.DataArray): Training data with dims (month, unit, feature).
-            target (str): Target column to fit.
+            X (xr.DataArray): Training features with dims (month, unit,
+                feature).
+            y (xr.DataArray): The target column's labels, in the declared
+                transform's space, with dims (month, unit).
+            target (str): Target column name, for progress and error
+                messages.
             pos_threshold (int): Minimum number of positive rows the step
                 must provide.
 
@@ -108,7 +112,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         """
         hurdle_component_models = {}
         for step in tqdm(self._steps, desc=f'fits for {target}'):
-            X_step, y_step = self._prepare_X_y_step(da, step, target)
+            X_step, y_step = self._prepare_X_y_step(X, y, step, target)
 
             clf_model = self._set_random_state(self._clf(**self._clf_params))
             clf_model.fit(X_step, (y_step > 0).astype(int))
@@ -157,6 +161,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         preds_clf = np.asarray(clf.predict_proba(X.values)[:, 1])
 
         preds_reg = np.asarray(reg.predict(X.values))
+        preds_reg = self._inverse_target_transform(preds_reg)
         preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
         # Hurdle convention: Hurdle regression stage always predicts positive counts,
         # zeros are merged in through the classifier in hurdle combination

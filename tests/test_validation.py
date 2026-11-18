@@ -160,3 +160,25 @@ def test_errors_are_config_contract_errors_not_raw_validation_errors():
         validate_config({**VALID['point_single'], 'parameters': [1, 2]})
     assert str(error.value).startswith('views-skstepshifter config contract violated:')
     assert 'parameters' in str(error.value)
+
+
+@pytest.mark.parametrize('variant', VALID)
+def test_log1p_target_transform_is_valid(variant):
+    """GREEN: ``log1p`` is accepted for every variant."""
+    validate_config({**VALID[variant], 'target_transform': 'log1p'})
+
+
+@pytest.mark.parametrize('variant', VALID)
+def test_missing_target_transform_is_rejected(variant):
+    """RED: ``target_transform`` is required with no default — a config
+    cannot silently train in a transformed space by omission."""
+    config = {k: v for k, v in VALID[variant].items() if k != 'target_transform'}
+    with pytest.raises(ConfigContractError, match='target_transform'):
+        validate_config(config)
+
+
+def test_unknown_target_transform_is_rejected():
+    """RED: only registry names are valid — an unregistered transform
+    fails instead of passing through to the models."""
+    with pytest.raises(ConfigContractError, match='target_transform'):
+        validate_config({**VALID['point_single'], 'target_transform': 'asinh'})

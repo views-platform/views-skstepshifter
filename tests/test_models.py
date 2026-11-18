@@ -60,6 +60,12 @@ class CertainClassifier:
         return np.tile([0.0, 1.0], (len(X), 1))
 
 
+def y_for(model, da, target=TARGET):
+    """Labels as fit passes them to ``_fit_by_step``: the target column in
+    the declared transform's space."""
+    return model._transform_target(da.sel(feature=target))
+
+
 def fit_model(variant, da, **overrides):
     model = make_model(variant, **overrides)
     model.fit(train_window(da))
@@ -116,7 +122,8 @@ def test_training_rows_pair_labels_with_lagged_features():
     model._time = 'month_id'  # set by fit
 
     step = 2
-    X, y = model._prepare_X_y_step(da, step, TARGET, data_threshold=0)
+    y = y_for(model, da)
+    X, y = model._prepare_X_y_step(da, y, step, TARGET, data_threshold=0)
 
     # (label month, unit) pairs expected to survive: months 123-126, minus the
     # missing label (125, 3), the row fed by the missing feature (126, 2), and
@@ -197,6 +204,96 @@ def test_nonfinite_count_predictions_fail_in_the_model(variant, da):
         predict_first_step(model, da)
 
 
+def test_log1p_transforms_training_labels_only(da):
+    """GREEN: ``log1p`` compresses the training labels and nothing else —
+    the features, including the lagged target, reach the estimator in
+    raw space."""
+    raw_model = make_model('point_single')
+    log_model = make_model('point_single', target_transform='log1p')
+    for model in (raw_model, log_model):
+        model._time = 'month_id'
+    X_raw, y_raw = raw_model._prepare_X_y_step(
+        da, y_for(raw_model, da), STEPS[0], TARGET, data_threshold=0
+    )
+    X_log, y_log = log_model._prepare_X_y_step(
+        da, y_for(log_model, da), STEPS[0], TARGET, data_threshold=0
+    )
+    assert np.allclose(y_log, np.log1p(y_raw))
+    assert np.array_equal(X_log, X_raw)
+
+
+@pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
+def test_log1p_predictions_are_inverted_before_the_count_check(variant, da):
+    """GREEN: a log-space prediction of ``log1p(3.4)`` comes back as the
+    raw count 3 — the inverse runs before the count check, so outputs
+    are raw-space integers (un-inverted output would round to 1)."""
+    model = fit_model(variant, da, target_transform='log1p')
+    replace_first_step_model(model, variant, np.log1p(3.4))
+    assert (predict_first_step(model, da).values == 3).all()
+
+
+def test_log1p_log_space_negative_predictions_clip_to_zero(da):
+    """BEIGE: a log-space prediction below zero maps into ``(-1, 0)``
+    under the inverse, and the count check clips it to zero — never
+    NaN."""
+    model = fit_model('point_single', da, target_transform='log1p')
+    replace_first_step_model(model, 'point_single', -3.0)
+    assert (predict_first_step(model, da).values == 0).all()
+
+
+@pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
+def test_log1p_hurdle_combination_operates_on_raw_draws(hurdle_strategy, da):
+    """GREEN: the hurdle combination receives inverted, rounded raw
+    counts — with a certain classifier every draw is the raw count 3, not
+    the log-space value that un-inverted draws would round to."""
+    model = fit_model('dist_hurdle', da, target_transform='log1p', hurdle_strategy=hurdle_strategy)
+    replace_first_step_model(model, 'dist_hurdle', np.log1p(3.4))
+    assert (predict_first_step(model, da).values == 3).all()
+
+
+def test_log1p_rejects_negative_labels(da):
+    """RED: a negative training label fails the fit loudly instead of
+    becoming a silent NaN in transformed space."""
+    da.loc[{'month_id': TRAIN[1], 'country_id': 10, 'feature': TARGET}] = -1.0
+    model = make_model('point_single', target_transform='log1p')
+    with pytest.raises(ValueError, match='negative labels'):
+        model.fit(train_window(da))
+
+
+def test_log1p_transform_is_baked_into_the_artifact(da):
+    """GREEN: the transform pair is resolved at construction and pickles
+    with the model, so a reloaded model inverts predictions without
+    re-reading any config."""
+    model = fit_model('point_single', da, target_transform='log1p')
+    loaded = pickle.loads(pickle.dumps(model))
+    replace_first_step_model(loaded, 'point_single', np.log1p(3.4))
+    assert (predict_first_step(loaded, da).values == 3).all()
+
+
+def test_transforms_round_trip_for_every_gate_value():
+    """BEIGE: every transform name the gate accepts resolves to an
+    invertible pair on non-negative values — the gate's closed set and
+    the resolver stay in step."""
+    from typing import get_args
+
+    from views_skstepshifter.infrastructure.validation import _StepshifterConfigBase
+
+    annotation = _StepshifterConfigBase.model_fields['target_transform'].annotation
+    values = np.array([0.0, 1.5, 7.0])
+    for name in get_args(annotation):
+        model = make_model('point_single', target_transform=name)
+        transformed = model._transform_target(values)
+        assert np.allclose(model._inverse_target_transform(transformed), values)
+
+
+def test_unknown_target_transform_name_fails_at_construction():
+    """RED: a transform name outside the resolver (reachable only by
+    direct construction, since the gate rejects it first) fails at
+    construction, naming the problem."""
+    with pytest.raises(ValueError, match='banana'):
+        make_model('point_single', target_transform='banana')
+
+
 @pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
 def test_distributional_hurdle_combination(hurdle_strategy, da):
     """GREEN: the distributional hurdle emits integer draws clipped to
@@ -211,7 +308,8 @@ def test_distributional_hurdle_combination(hurdle_strategy, da):
     assert (values >= 0).all()
     if hurdle_strategy == 'shares':
         for step in STEPS:
-            _, y_step = model._prepare_X_y_step(train_window(da), step, TARGET)
+            y = y_for(model, train_window(da))
+            _, y_step = model._prepare_X_y_step(train_window(da), y, step, TARGET)
             expected_nonzero = round((y_step > 0).mean() * forecast.sizes['draws'])
             step_values = forecast.sel(month_id=TRAIN[1] + step).values
             assert (np.count_nonzero(step_values, axis=-1) == expected_nonzero).all()
@@ -236,7 +334,8 @@ def test_point_hurdle_is_probability_times_positive_count():
     model = fit_model('point_hurdle', da)
     forecast = model.predict(da, TRAIN[1])[TARGET]
     for step in STEPS:
-        _, y_step = model._prepare_X_y_step(train_window(da), step, TARGET)
+        y = y_for(model, train_window(da))
+        _, y_step = model._prepare_X_y_step(train_window(da), y, step, TARGET)
         p, mean = (y_step > 0).mean(), y_step[y_step > 0].mean()
         expected = np.rint(p * max(np.rint(mean), 1))
         assert expected != np.rint(p * mean)  # the case discriminates the rounding order

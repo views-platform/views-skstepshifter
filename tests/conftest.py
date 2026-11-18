@@ -38,8 +38,12 @@ from views_skstepshifter.infrastructure.frames import (
     impute_training_data,
 )
 from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
-from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.distributional_hurdle_model import (
+    SkDistributionalHurdleModel,
+)
+from views_skstepshifter.models.distributional_model import (
+    SkDistributionalStepshifterModel,
+)
 from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
@@ -130,6 +134,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
         'steps': list(STEPS),
         'regression_targets': [TARGET],
         'rng_seed': 42,
+        'target_transform': 'identity',
         'algorithm': {
             'point_single': 'RandomForestRegressor',
             'point_hurdle': 'SkStepshifterHurdleModel',
@@ -330,6 +335,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
         'def get_hp_config():\n'
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
         '        "pred_samples": 5, "hurdle_strategy": "probabilistic",\n'
+        '        "target_transform": "identity",\n'
         '        "model_clf": "DummyClassifier",\n'
         '        "model_reg": "DummyDistributionalRegressor"}\n'
     )

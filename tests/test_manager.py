@@ -10,6 +10,7 @@ PredictionFrames (the DataFrame output convention was dropped); the
 manager's conversion is the only sample-axis insertion point.
 """
 
+import gzip
 import pickle
 from pathlib import Path
 from unittest.mock import patch
@@ -17,12 +18,21 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 import xarray as xr
-from views_frames import FeatureFrame, PredictionFrame, SpatialLevel, SpatioTemporalIndex
+from views_frames import (
+    FeatureFrame,
+    PredictionFrame,
+    SpatialLevel,
+    SpatioTemporalIndex,
+)
 from views_pipeline_core.data.model_path import ModelPathManager
 from views_skstepshifter.infrastructure.validation import ConfigContractError
 from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
-from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
-from views_skstepshifter.models.distributional_model import SkDistributionalStepshifterModel
+from views_skstepshifter.models.distributional_hurdle_model import (
+    SkDistributionalHurdleModel,
+)
+from views_skstepshifter.models.distributional_model import (
+    SkDistributionalStepshifterModel,
+)
 from views_skstepshifter.models.stepshifter_hurdle_model import SkStepshifterHurdleModel
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
@@ -105,7 +115,9 @@ def test_sweep_hurdle_points_flatten_to_stage_kwargs(make_manager):
     clf_*/reg_*-prefixed keys; the manager rebuilds the nested
     stage-kwargs shape the models consume."""
     manager = make_manager(
-        'dist_hurdle', sweep=True, extra_configs={'clf_n_estimators': 3, 'reg_num_trees': 50}
+        'dist_hurdle',
+        sweep=True,
+        extra_configs={'clf_n_estimators': 3, 'reg_num_trees': 50},
     )
     assert manager._resolve_parameters() == {
         'clf': {'n_estimators': 3},
@@ -243,7 +255,9 @@ def manager_with_artifact(make_manager, da, panel):
     model = make_model('point_single')
     model.fit(train_window(da))
     artifact = Path(manager._model_path.artifacts) / 'test_model_20240101_120000.pkl'
-    with open(artifact, 'wb') as f:
+    # Artifacts are gzip-compressed pickles (see _save_model); the fixture
+    # writes the same on-disk format it simulates.
+    with gzip.open(artifact, 'wb', compresslevel=2) as f:
         pickle.dump(model, f)
     manager._model_path.get_latest_model_artifact_path.return_value = artifact
     return manager

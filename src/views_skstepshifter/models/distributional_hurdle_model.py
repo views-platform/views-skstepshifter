@@ -100,6 +100,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 f'draws with shape {preds_reg.shape}; expected '
                 f'{(len(X), self._pred_samples)}.'
             )
+        preds_reg = self._inverse_target_transform(preds_reg)
         preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
         # Hurdle convention: Hurdle regression stage always predicts positive counts,
         # zeros are merged in through the classifier in hurdle combination

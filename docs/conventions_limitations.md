@@ -35,6 +35,27 @@ the level given that the target is positive.
   `"probabilistic"` keeps each draw with probability `p`. `"shares"` keeps exactly
   `round(p · n_draws)` draws, chosen at random, and fills the rest with zeros.
 
+### Target transforms are declared, model-internal, and always inverted
+
+`target_transform` selects a label transform from a closed catalogue, owned by the base
+model: `"identity"` (labels used as they arrive) or `"log1p"` (labels compressed with
+`log1p` for training). The key is required — there is no default, so a config cannot
+silently train in a transformed space.
+
+- **Labels only.** The transform applies to the training labels and to nothing else. Features,
+  including the lagged targets, stay in raw space.
+- **Always inverted.** The inverse (`expm1` for `log1p`) is applied to every prediction before
+  the output check, so forecasts are raw counts (ADR-055: raw target space in and out). A
+  log-space prediction below zero maps into `(-1, 0)` and is clipped to zero by the output
+  check like any other negative.
+- **The hurdle classifier is unaffected.** `log1p` is monotone and zero-preserving, so
+  `P(y > 0)` and the positive-row selection are identical in either space, and the hurdle
+  combination always operates on raw-space draws.
+- **Negative labels fail the fit** under `log1p`, rather than producing silent NaNs.
+- **The transform is baked into the artifact.** The transform pair is resolved when the model
+  is constructed, so a loaded model applies its training transform without re-reading any
+  config.
+
 ### One seed, one channel
 
 The config's `rng_seed` reaches every estimator through its `random_state` parameter, and nowhere
@@ -94,7 +115,8 @@ see.
   features are filled.
 - **Memory:** a memory-mapped FeatureFrame stays mapped only if no feature has gaps; filling
   makes an in-memory copy.
-- Targets are not transformed: the models see raw counts and return raw counts.
+- Targets reach the models as raw counts; the only transform ever applied is the declared
+  `target_transform` (see the Conventions entry above), and it is inverted before output.
 
 ### Training data
 

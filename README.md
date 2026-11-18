@@ -107,6 +107,7 @@ Which `algorithm` values route where:
 | `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
 | `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"probabilistic"` (each non-zero regression draw is replaced with zero with probability `1-p`) or `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes); distributional hurdle only |
 | `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
+| `target_transform` | Transform applied to the training labels, inverted on every prediction before the output check. Labels only; features stay raw. | str - `"identity"` or `"log1p"` |
 | `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, required due to `prediction_format = "prediction_frame"` |
 
 Configs are validated before anything runs — unknown estimator names, mismatched hurdle stages (e.g. a distributional regressor in a point hurdle), missing seeds, or wrong `parameters` shapes fail immediately with a message naming the valid options.
@@ -116,23 +117,24 @@ Configs are validated before anything runs — unknown estimator names, mismatch
 ```python
 # config_meta.py
 meta_config = {
-    "name": "my_point_model",
-    "algorithm": "XGBRegressor",              # any point catalog name
-    "regression_targets": ["lr_ged_sb"],
-    "queryset": "...",
-    "level": "cm",
-    "creator": "...",
-    "prediction_format": "prediction_frame",
-    "rolling_origin_stride": 1,
+    'name': 'my_point_model',
+    'algorithm': 'XGBRegressor',  # any point catalog name
+    'regression_targets': ['lr_ged_sb'],
+    'queryset': '...',
+    'level': 'cm',
+    'creator': '...',
+    'prediction_format': 'prediction_frame',
+    'rolling_origin_stride': 1,
 }
 
 # config_hyperparameters.py
 hyperparameters = {
-    "steps": [*range(1, 37)],
-    "time_steps": 36,
-    "rng_seed": 9999,
-    "parameters": {"n_estimators": 100, "max_depth": 4},
-    "skip_predictions_delivery": True,
+    'steps': [*range(1, 37)],
+    'time_steps': 36,
+    'rng_seed': 9999,
+    'parameters': {'n_estimators': 100, 'max_depth': 4},
+    'target_transform': 'identity',
+    'skip_predictions_delivery': True,
 }
 ```
 
@@ -141,30 +143,31 @@ hyperparameters = {
 ```python
 # config_meta.py
 meta_config = {
-    "name": "my_dist_hurdle_model",
-    "algorithm": "SkDistributionalHurdleModel",
-    "model_clf": "RandomForestClassifier",
-    "model_reg": "NGBoostRegressor",
-    "regression_targets": ["lr_ged_sb"],
-    "queryset": "...",
-    "level": "cm",
-    "creator": "...",
-    "prediction_format": "prediction_frame",
-    "rolling_origin_stride": 1,
+    'name': 'my_dist_hurdle_model',
+    'algorithm': 'SkDistributionalHurdleModel',
+    'model_clf': 'RandomForestClassifier',
+    'model_reg': 'NGBoostRegressor',
+    'regression_targets': ['lr_ged_sb'],
+    'queryset': '...',
+    'level': 'cm',
+    'creator': '...',
+    'prediction_format': 'prediction_frame',
+    'rolling_origin_stride': 1,
 }
 
 # config_hyperparameters.py
 hyperparameters = {
-    "steps": [*range(1, 37)],
-    "time_steps": 36,
-    "rng_seed": 9999,
-    "parameters": {
-        "clf": {"n_estimators": 100},
-        "reg": {"n_estimators": 200, "learning_rate": 0.01},
+    'steps': [*range(1, 37)],
+    'time_steps': 36,
+    'rng_seed': 9999,
+    'parameters': {
+        'clf': {'n_estimators': 100},
+        'reg': {'n_estimators': 200, 'learning_rate': 0.01},
     },
-    "hurdle_strategy": "probabilistic",
-    "pred_samples": 1000,
-    "skip_predictions_delivery": True,
+    'hurdle_strategy': 'probabilistic',
+    'pred_samples': 1000,
+    'target_transform': 'identity',
+    'skip_predictions_delivery': True,
 }
 ```
 
