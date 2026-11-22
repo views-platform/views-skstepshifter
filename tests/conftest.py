@@ -153,7 +153,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
             model_reg='DummyDistributionalRegressor',
             parameters={'clf': {}, 'reg': {}},
             pred_samples=5,
-            hurdle_strategy='probabilistic',
+            hurdle_strategy='shares',
             draw_order='sorted',
         )
     else:
@@ -330,7 +330,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (configs / 'config_hyperparameters.py').write_text(
         'def get_hp_config():\n'
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
-        '        "pred_samples": 5, "hurdle_strategy": "probabilistic",\n'
+        '        "pred_samples": 5, "hurdle_strategy": "shares",\n'
         '        "target_transform": "identity", "draw_order": "sorted",\n'
         '        "model_clf": "DummyClassifier",\n'
         '        "model_reg": "DummyDistributionalRegressor"}\n'

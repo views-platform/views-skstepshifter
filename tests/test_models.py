@@ -330,7 +330,7 @@ def combine(hurdle_strategy, p, draws):
     return model._hurdle_combination(pred_binary, pred_positive).values[0]
 
 
-@pytest.mark.parametrize('hurdle_strategy', ['probabilistic', 'shares'])
+@pytest.mark.parametrize('hurdle_strategy', ['shares', 'quantiles'])
 def test_hurdle_combination_at_certain_probabilities(hurdle_strategy):
     """GREEN: p = 0 zeroes every draw, p = 1 keeps every draw — on both
     strategies."""
@@ -352,14 +352,39 @@ def test_hurdle_combination_shares_keeps_exact_counts():
         assert len(np.unique(kept)) == len(kept)
 
 
-def test_hurdle_combination_probabilistic_keeps_a_share_of_p():
-    """GREEN: ``probabilistic`` keeps each draw independently with
-    probability ``p``, so over many draws the kept share approaches ``p``
-    (tolerance > 4 standard errors at 10,000 draws)."""
-    p = [0.1, 0.3, 0.8]
-    draws = np.ones((3, 10_000))
-    combined = combine('probabilistic', p, draws)
-    assert np.allclose((combined > 0).mean(axis=1), p, atol=0.02)
+def test_hurdle_combination_quantiles_keeps_evenly_spaced_draws():
+    """GREEN: ``quantiles`` keeps exactly ``round(p * n_draws)`` draws, taken
+    at the slice midpoints of the sorted draws whatever their input order:
+    p = 0.25 of 20 draws keeps levels 0.1, 0.3, 0.5, 0.7, 0.9, i.e. sorted
+    positions 2, 6, 10, 14, 18."""
+    draws = np.random.default_rng(0).permutation(np.arange(1, 21))[None, :]
+    combined = combine('quantiles', [0.25], draws)[0]
+    assert np.array_equal(combined[combined > 0], [3, 7, 11, 15, 19])
+    assert (combined == 0).sum() == 15
+
+
+def test_hurdle_combination_quantiles_single_draw_is_the_median():
+    """BEIGE: when ``p`` leaves a single non-zero draw, ``quantiles`` keeps the
+    draw at the median position, not a random one."""
+    draws = np.tile(np.arange(1, 21), (1, 1))
+    combined = combine('quantiles', [0.05], draws)[0]
+    assert np.array_equal(combined[combined > 0], [11])
+
+
+def test_hurdle_combination_quantiles_ignores_the_model_generator():
+    """RED: ``quantiles`` makes no random choices, so models with different
+    ``rng_seed`` produce identical draws, while ``shares`` does not."""
+    draws = np.tile(np.arange(1, 101), (3, 1))
+    p = [0.1, 0.37, 0.8]
+
+    def run(strategy, seed):
+        model = make_model('dist_hurdle', hurdle_strategy=strategy, rng_seed=seed)
+        pred_binary = xr.DataArray(np.asarray(p)[None, :], dims=('month_id', 'country_id'))
+        pred_positive = xr.DataArray(draws[None, :, :], dims=('month_id', 'country_id', 'draws'))
+        return model._hurdle_combination(pred_binary, pred_positive).values[0]
+
+    assert np.array_equal(run('quantiles', 1), run('quantiles', 2))
+    assert not np.array_equal(run('shares', 1), run('shares', 2))
 
 
 def test_point_hurdle_is_probability_times_positive_count():
@@ -521,8 +546,7 @@ class NaNClassifier:
 
 def test_nonfinite_classifier_probabilities_fail_loudly(da):
     """RED: in the distributional hurdle, NaN event probabilities fail with
-    target and step context instead of reaching the ``probabilistic``
-    combination, which would silently keep every draw."""
+    target and step context instead of reaching the hurdle combination."""
     model = fit_model('dist_hurdle', da)
     model._models_by_target[TARGET][STEPS[0]] = (NaNClassifier(), FixedDistributionalRegressor(2))
     with pytest.raises(ValueError, match=f"Classifier predictions for target '{TARGET}'"):

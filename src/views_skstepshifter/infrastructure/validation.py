@@ -173,7 +173,7 @@ class DistributionalHurdleConfig(DistributionalRegressorConfig):
     algorithm: Literal['SkDistributionalHurdleModel']  # type: ignore[assignment]
     model_clf: ClassifierName
     model_reg: DistributionalRegressorName
-    hurdle_strategy: Literal['probabilistic', 'shares']
+    hurdle_strategy: Literal['shares', 'quantiles']
 
     @model_validator(mode='after')
     def _parameters_hold_stage_kwargs(self) -> Self:

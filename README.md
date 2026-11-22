@@ -105,7 +105,7 @@ Which `algorithm` values route where:
 |---|---|---|
 | `rng_seed` | Shared random seed across all random components. | integer ≥ 0 |
 | `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
-| `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"probabilistic"` (each non-zero regression draw is replaced with zero with probability `1-p`) or `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes); distributional hurdle only |
+| `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes) or `"quantiles"` (the same number of draws, taken at evenly spaced quantile levels of the sorted regression draws instead of at random); distributional hurdle only |
 | `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
 | `draw_order` | Output consistency toggle across distributional algorithms - sorted vs. randomized draws. | str - `"sorted"` (each cell's draws ascending, zeros first) or `"randomized"` (shuffled per cell); distributional variants only |
 | `target_transform` | Transform applied to the training labels, inverted on every prediction before the output check. Labels only; features stay raw. | str - `"identity"` or `"log1p"` |
@@ -165,7 +165,7 @@ hyperparameters = {
         'clf': {'n_estimators': 100},
         'reg': {'n_estimators': 200, 'learning_rate': 0.01},
     },
-    'hurdle_strategy': 'probabilistic',
+    'hurdle_strategy': 'shares',
     'pred_samples': 1000,
     'target_transform': 'identity',
     'skip_predictions_delivery': True,

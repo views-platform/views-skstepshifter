@@ -129,12 +129,15 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
     ) -> xr.DataArray:
         """Set regression draws to zero according to each unit's event probability.
 
-        With ``"probabilistic"``, each draw is kept with probability ``p``
-        and set to zero otherwise, so ``p`` determines the expected share
-        of zeros. With ``"shares"``, exactly ``round(p * n_draws)`` draws
-        are kept, chosen at random, and the rest are zeros. The strategy is
-        validated by the config gate. Random choices use the model's
-        generator, seeded from ``rng_seed``.
+        Both strategies keep exactly ``round(p * n_draws)`` of a unit's draws
+        and fill the rest with zeros. They differ in which draws are kept.
+        With ``"shares"``, the kept draws are chosen at random, using the
+        model's generator seeded from ``rng_seed``. With ``"quantiles"``,
+        kept draw ``j`` of ``n`` is taken from the sorted draws at quantile
+        level ``(j + 0.5) / n``, the midpoint of the ``j``-th of ``n``
+        equal-probability slices, so even a few kept draws span the shape of
+        the regression distribution. The strategy is validated by the config
+        gate.
 
         Args:
             pred_binary (xr.DataArray): Event probabilities, dims (month,
@@ -153,16 +156,15 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             """Apply the hurdle strategy to one unit's draws."""
             p = float(np.clip(p, 0.0, 1.0))
             sample_size = len(draws)
-            if strategy == 'probabilistic':
-                mask = rng.uniform(size=sample_size) > p
-                combined = draws.copy()
-                combined[mask] = 0
+            n_non_zero = round(p * sample_size)
+            if strategy == 'quantiles':
+                levels = (np.arange(n_non_zero) + 0.5) / n_non_zero
+                positions = (levels * sample_size).astype(int)
+                non_zeroes = np.sort(draws)[positions]
             else:  # shares
-                n_non_zero = round(p * sample_size)
-                n_zero = sample_size - n_non_zero
-                zeroes = np.zeros(n_zero)
                 non_zeroes = rng.choice(draws, size=n_non_zero, replace=False)
-                combined = np.concatenate([zeroes, non_zeroes])
+            zeroes = np.zeros(sample_size - n_non_zero)
+            combined = np.concatenate([zeroes, non_zeroes])
             return np.clip(combined.astype(np.int32), 0, None)
 
         combined = xr.apply_ufunc(
