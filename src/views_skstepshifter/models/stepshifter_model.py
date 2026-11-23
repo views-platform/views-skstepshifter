@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -11,6 +12,14 @@ from sklearn.utils.validation import check_is_fitted
 from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
+
+# LightGBM records generated feature names even when fit on arrays, so sklearn
+# warns on every array predict although fit and predict inputs match.
+warnings.filterwarnings(
+    'ignore',
+    message='X does not have valid feature names, but LGBM.* was fitted with feature names',
+    category=UserWarning,
+)
 
 
 # Target transform functions
