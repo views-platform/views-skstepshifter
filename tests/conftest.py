@@ -258,6 +258,8 @@ def make_manager(tmp_path: Path) -> Callable[..., SkStepshifterManager]:
         mock_path.artifacts = artifacts
         mock_path.logging = tmp_path / 'logs'
         mock_path.data_raw = tmp_path / 'data' / 'raw'
+        mock_path.data_generated = tmp_path / 'data' / 'generated'
+        mock_path.data_generated.mkdir(parents=True, exist_ok=True)
 
         with patch.object(
             SkStepshifterManager,

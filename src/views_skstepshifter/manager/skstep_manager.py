@@ -1,6 +1,9 @@
 import gzip
 import logging
 import pickle
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import xarray as xr
@@ -8,6 +11,7 @@ from tqdm import tqdm
 from views_frames import FeatureFrame, FrameMetadata, PredictionFrame
 from views_pipeline_core.files.utils import generate_model_file_name, read_dataframe
 from views_pipeline_core.managers.model import ForecastingModelManager, ModelPathManager
+from views_pipeline_core.managers.prediction.prediction_frame_io import load_pf, save_pf
 from views_pipeline_core.modules.dataloaders.datafactory_contract import (
     DATA_FORMAT_DATAFRAME,
     DATA_FORMAT_FEATURE_FRAME,
@@ -53,8 +57,8 @@ class SkStepshifterManager(ForecastingModelManager):
     Methods:
         _load_da: Load the run's input data as a (month, unit, feature)
             DataArray.
-        _prediction_frames: Convert model output into PredictionFrames with
-            run metadata.
+        _prediction_frames: Convert the model's predictions from one origin
+            into PredictionFrames with run metadata.
         _resolve_parameters: Return the estimator parameters in the shape
             the model variant expects.
         _get_model: Create the model variant selected by the config's
@@ -63,13 +67,14 @@ class SkStepshifterManager(ForecastingModelManager):
             save it unless a sweep is running.
         _evaluate_model_artifact: Load a saved model and generate
             evaluation predictions.
+        _evaluate_model_artifact_streaming: Load a saved model and hand
+            its evaluation predictions to core one origin at a time.
         _forecast_model_artifact: Load a saved model and generate a
             forecast.
         _save_model: Save a fitted model as a gzip-compressed pickle for
             the current run type.
         _load_model: Load a saved model artifact.
-        _generate_predictions: Generate the model's predictions from every
-            forecast origin required by the run type.
+        _forecast_origins: Return the forecast origins of the run.
         _evaluate_sweep: Generate evaluation predictions from a model
             trained in a sweep run.
     """
@@ -138,15 +143,17 @@ class SkStepshifterManager(ForecastingModelManager):
         )
         return self._da
 
-    def _prediction_frames(self, predictions: dict) -> dict:
-        """Convert model output into PredictionFrames with run metadata.
+    def _prediction_frames(
+        self, predictions: dict[str, xr.DataArray]
+    ) -> dict[str, PredictionFrame]:
+        """Convert the model's predictions from one origin into PredictionFrames with run metadata.
 
         Args:
-            predictions (dict): The model's output: one array per target for
-                forecasting, a list of arrays per target for evaluation.
+            predictions (dict[str, xr.DataArray]): The model's predictions
+                from one origin, one array per target.
 
         Returns:
-            dict: The same structure with PredictionFrames in place of arrays.
+            dict[str, PredictionFrame]: One PredictionFrame per target.
         """
         metadata = FrameMetadata(
             model=self.configs['name'],
@@ -155,18 +162,10 @@ class SkStepshifterManager(ForecastingModelManager):
             seed=self.configs.get('rng_seed'),
         )
         level = self.configs['level']
-        frames = {}
-        for target, arrays in predictions.items():
-            if isinstance(arrays, list):
-                frames[target] = [
-                    xarray_to_prediction_frame(da, level=level, metadata=metadata) for da in arrays
-                ]
-            else:
-                frames[target] = xarray_to_prediction_frame(
-                    arrays,
-                    level=level,
-                    metadata=metadata,
-                )
+        frames = {
+            target: xarray_to_prediction_frame(array, level=level, metadata=metadata)
+            for target, array in predictions.items()
+        }
         return frames
 
     def _resolve_parameters(self) -> dict[str, Any]:
@@ -288,53 +287,29 @@ class SkStepshifterManager(ForecastingModelManager):
             logger.exception(f'Model artifact not found at {path_artifact}')
             raise
 
-    def _generate_predictions(
-        self, da: xr.DataArray, model: SkStepshifterModel, eval_type: str = 'standard'
-    ) -> dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]:
-        """Generate the model's predictions from every forecast origin of the run.
+    def _get_forecast_origins(self, eval_type: str = 'standard') -> list[int]:
+        """Return the forecast origins of the run.
 
         Evaluation runs predict from one origin per rolling-origin sequence,
         starting at the end of the training window. The number of sequences
         comes from core's resolver for ``eval_type``. Forecasting runs
-        predict from the end of the training window only. The output has
-        the structure the platform's prediction contract expects.
+        predict from the end of the training window only.
 
         Args:
-            da (xr.DataArray): Input data with dims (month, unit, feature),
-                covering the forecast origins.
-            model (SkStepshifterModel): The fitted model.
             eval_type (str): Evaluation scheme; ignored in forecasting runs.
 
         Returns:
-            dict[str, list[xr.DataArray]] | dict[str, xr.DataArray]: For
-            evaluation, a list of arrays per target, one per origin. For
-            forecasting, one array per target.
+            list[int]: The feature months to predict from, in order.
 
         Raises:
             NotImplementedError: If core does not implement ``eval_type``.
             ValueError: If core does not recognize ``eval_type``.
         """
-        run_type = self.configs['run_type']
         train_end = self._data_loader.partition_dict['train'][1]
-
-        if run_type != 'forecasting':
-            # feature month: train end plus each subsequent month in the number of sequences
-            total_sequence_number = self._resolve_evaluation_sequence_number(eval_type)
-            predictions = [
-                model.predict(da, train_end + sequence_number)
-                for sequence_number in tqdm(
-                    range(total_sequence_number), desc='predicting sequences'
-                )
-            ]
-            # reshape from list[{targets: sequence}] to {target: list[sequence]}
-            predictions = {
-                target: [preds[target] for preds in predictions] for target in predictions[0]
-            }
-        else:
-            # feature month: last known month == train_end
-            predictions = model.predict(da, train_end)
-
-        return predictions
+        if self.configs['run_type'] == 'forecasting':
+            return [train_end]
+        total_sequence_number = self._resolve_evaluation_sequence_number(eval_type)
+        return [train_end + sequence_number for sequence_number in range(total_sequence_number)]
 
     def _train_model_artifact(self) -> SkStepshifterModel:
         """Validate the config, train the model, and save it unless a sweep is running.
@@ -373,6 +348,10 @@ class SkStepshifterManager(ForecastingModelManager):
     ) -> dict[str, list[PredictionFrame]]:
         """Load a saved model and generate evaluation predictions.
 
+        Core evaluates through ``_evaluate_model_artifact_streaming``
+        instead. This batch version is required by core's interface and
+        serves as the reference the streaming path is tested against.
+
         Args:
             eval_type (str): Evaluation scheme.
             artifact_name (str): Artifact to load; the latest one for the run
@@ -387,8 +366,48 @@ class SkStepshifterManager(ForecastingModelManager):
         """
         skstepshift_model = self._load_model(artifact_name)
         da = self._load_da()
-        predictions = self._generate_predictions(da, skstepshift_model, eval_type)
-        return self._prediction_frames(predictions)
+        targets = self.configs['regression_targets']
+        output_frames: dict[str, list[PredictionFrame]] = {target: [] for target in targets}
+        origins = self._get_forecast_origins(eval_type)
+        for origin in tqdm(origins, desc='predicting sequences'):
+            origin_frames = self._prediction_frames(skstepshift_model.predict(da, origin))
+            for target in targets:
+                output_frames[target].append(origin_frames[target])
+        return output_frames
+
+    def _evaluate_model_artifact_streaming(
+        self,
+        eval_type: str,
+        artifact_name: str,
+        origin_sink: Callable[[int, dict[str, PredictionFrame]], None],
+    ) -> None:
+        """Load a saved model and hand its evaluation predictions to core one origin at a time.
+
+        Core calls this in evaluation runs instead of
+        ``_evaluate_model_artifact``. Its sink saves each origin's frames to
+        disk and frees them, and core reloads them memory-mapped for the
+        metrics. Predicting origin by origin therefore keeps only one
+        origin's predictions in memory, which full pgm grids need.
+
+        Args:
+            eval_type (str): Evaluation scheme.
+            artifact_name (str): Artifact to load; the latest one for the run
+                type when empty.
+            origin_sink (Callable[[int, dict[str, PredictionFrame]], None]):
+                Core's callback, called with each origin's index and its
+                PredictionFrames by target.
+
+        Raises:
+            FileNotFoundError: If the artifact does not exist.
+        """
+        skstepshift_model = self._load_model(artifact_name)
+        da = self._load_da()
+        origins = self._get_forecast_origins(eval_type)
+        for origin_index, origin in enumerate(tqdm(origins, desc='predicting sequences')):
+            predictions = skstepshift_model.predict(da, origin)
+            frames = self._prediction_frames(predictions)
+            del predictions
+            origin_sink(origin_index, frames)
 
     def _forecast_model_artifact(self, artifact_name: str) -> dict[str, PredictionFrame]:
         """Load a saved model and generate a forecast.
@@ -406,11 +425,51 @@ class SkStepshifterManager(ForecastingModelManager):
         """
         skstepshift_model = self._load_model(artifact_name)
         da = self._load_da()
-        predictions = self._generate_predictions(da, skstepshift_model)
+        origins = self._get_forecast_origins()
+        assert len(origins) == 1
+        predictions = skstepshift_model.predict(da, origins[0])
         return self._prediction_frames(predictions)
 
     def _evaluate_sweep(self, eval_type: str, model: Any) -> dict[str, list[PredictionFrame]]:
-        """Generate evaluation predictions from a model trained in a sweep run."""
+        """Generate evaluation predictions from a model trained in a sweep run.
+
+        Core has no streaming path for sweeps and needs every origin's
+        frames at once. At pgm level, where these do not fit in memory, each
+        origin is predicted, written to a temporary directory in the model's
+        ``data/generated`` folder and returned memory-mapped, so only the
+        pages core reads are held in RAM. The directory is removed before
+        returning: the mapped files stay readable until core releases the
+        frames, and their disk space is freed then (POSIX file semantics).
+
+        Args:
+            eval_type (str): Evaluation scheme.
+            model (Any): The model trained in this sweep run.
+
+        Returns:
+            dict[str, list[PredictionFrame]]: Per target, one PredictionFrame
+            per rolling origin.
+        """
         da = self._load_da()
-        predictions = self._generate_predictions(da, model, eval_type)
-        return self._prediction_frames(predictions)
+        level = self.configs['level']
+        targets = self.configs['regression_targets']
+        frames: dict[str, list[PredictionFrame]] = {target: [] for target in targets}
+        origins = self._get_forecast_origins(eval_type)
+        if level != 'pgm':
+            for origin in tqdm(origins, desc='predicting sequences'):
+                origin_frames = self._prediction_frames(model.predict(da, origin))
+                for target in targets:
+                    frames[target].append(origin_frames[target])
+            return frames
+
+        with tempfile.TemporaryDirectory(
+            prefix='sweep_staging_', dir=self._model_path.data_generated
+        ) as staging:
+            for origin_index, origin in enumerate(tqdm(origins, desc='predicting sequences')):
+                origin_frames = self._prediction_frames(model.predict(da, origin))
+                for target in targets:
+                    frame = origin_frames[target]
+                    directory = Path(staging) / f'origin_{origin_index}' / target
+                    save_pf(frame, directory)
+                    mapped = load_pf(directory, level, mmap=True).with_metadata(frame.metadata)
+                    frames[target].append(mapped)
+        return frames

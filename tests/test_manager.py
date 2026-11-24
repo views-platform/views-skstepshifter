@@ -321,6 +321,86 @@ def test_evaluate_sweep_returns_prediction_frames(make_manager, da, panel):
     assert all(isinstance(pf, PredictionFrame) for pf in frames[TARGET])
 
 
+def assert_same_frames(left, right):
+    """Assert two PredictionFrames hold the same values, identifiers and metadata."""
+    assert np.array_equal(left.values, right.values)
+    for key in ('time', 'unit'):
+        assert np.array_equal(left.identifiers[key], right.identifiers[key])
+    assert left.metadata == right.metadata
+
+
+def test_streaming_evaluation_matches_batch_evaluation(manager_with_artifact):
+    """GREEN: core's streaming hook receives every origin in order, each
+    with the same PredictionFrames per target as the batch path."""
+    received = []
+    manager_with_artifact._evaluate_model_artifact_streaming(
+        'standard', '', origin_sink=lambda index, frames: received.append((index, dict(frames)))
+    )
+    batch = manager_with_artifact._evaluate_model_artifact('standard', '')
+    assert [index for index, _ in received] == list(range(13))
+    for index, frames in received:
+        assert set(frames) == {TARGET}
+        assert_same_frames(frames[TARGET], batch[TARGET][index])
+
+
+def test_streaming_evaluation_predicts_one_origin_per_sink_call(manager_with_artifact):
+    """RED (memory): each origin goes to the sink before the next one is
+    predicted, so at most one origin's predictions are alive. Predicting
+    all origins first would rebuild the batch memory peak behind the
+    streaming interface."""
+    manager = manager_with_artifact
+    model = manager._load_model('')
+    events = []
+    original_predict = model.predict
+
+    def predict(da, origin):
+        events.append('predict')
+        return original_predict(da, origin)
+
+    model.predict = predict
+    with patch.object(manager, '_load_model', return_value=model):
+        manager._evaluate_model_artifact_streaming(
+            'standard', '', origin_sink=lambda index, frames: events.append('sink')
+        )
+    assert events == ['predict', 'sink'] * 13
+
+
+def test_pgm_sweep_returns_memory_mapped_frames(make_manager, da, panel):
+    """GREEN: at pgm level the sweep path returns per target one frame per
+    origin, memory-mapped from disk, with the values, identifiers and
+    metadata of the in-memory path, and leaves no staging files behind."""
+    model = make_model('point_single')
+    model.fit(train_window(da))
+    # One manager for both paths, so the frames share the run's metadata. The
+    # fixture data is country-level: the cm call loads and caches it, then the
+    # level switch selects the disk-backed path.
+    manager = make_manager('point_single', sweep=True)
+    write_cache(manager, panel)
+    expected = manager._evaluate_sweep('standard', model)
+    manager.configs = {**manager.configs, 'level': 'pgm'}
+    frames = manager._evaluate_sweep('standard', model)
+
+    assert set(frames) == {TARGET}
+    assert len(frames[TARGET]) == 13
+    for mapped, reference in zip(frames[TARGET], expected[TARGET], strict=True):
+        assert isinstance(mapped.values.base, np.memmap) or isinstance(mapped.values, np.memmap)
+        assert_same_frames(mapped, reference)
+    assert not list(Path(manager._model_path.data_generated).iterdir())
+
+
+def test_cm_sweep_keeps_frames_in_memory(make_manager, da, panel):
+    """BEIGE: below pgm level the sweep path stays in memory and writes
+    nothing to disk."""
+    model = make_model('point_single')
+    model.fit(train_window(da))
+    manager = make_manager('point_single', sweep=True)
+    write_cache(manager, panel)
+    with patch('views_skstepshifter.manager.skstep_manager.save_pf') as save:
+        frames = manager._evaluate_sweep('standard', model)
+    save.assert_not_called()
+    assert not any(isinstance(pf.values.base, np.memmap) for pf in frames[TARGET])
+
+
 def test_real_scaffold_manager_smoke(scaffold):
     """GREEN (one real-boundary smoke — the exception to the mocked
     manager, per the conftest fidelity note): a real ModelPathManager
