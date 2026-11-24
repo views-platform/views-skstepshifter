@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Literal, Self, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -96,8 +96,15 @@ def _ensure_stage_kwargs(parameters: Mapping[str, Any]) -> None:
 class _StepshifterConfigBase(BaseModel):
     """Configuration fields shared by all model variants.
 
+    ``train_months`` sets how many of the last training months provide
+    labels: ``"all"``, or a number of months, which bounds the size of pgm
+    training sets and is rejected at any other level.
+
     Methods:
         _rng_seed_not_bool: Reject a bool ``rng_seed``.
+        _train_months_not_bool: Reject a bool ``train_months``.
+        _train_months_limited_only_at_pgm: Reject a limited
+            ``train_months`` below pgm level.
     """
 
     model_config = ConfigDict(extra='ignore')
@@ -106,12 +113,30 @@ class _StepshifterConfigBase(BaseModel):
     rng_seed: int = Field(ge=0)
     regression_targets: list[str] = Field(min_length=1)
     target_transform: Literal['identity', 'log1p']
+    level: str
+    train_months: Annotated[int, Field(ge=1)] | Literal['all']
 
     @field_validator('rng_seed', mode='before')
     @classmethod
     def _rng_seed_not_bool(cls, value: int) -> int:
         """Reject a bool ``rng_seed``."""
         return _reject_bool(value, 'rng_seed')
+
+    @field_validator('train_months', mode='before')
+    @classmethod
+    def _train_months_not_bool(cls, value: int | str) -> int | str:
+        """Reject a bool ``train_months``."""
+        return _reject_bool(value, 'train_months')
+
+    @model_validator(mode='after')
+    def _train_months_limited_only_at_pgm(self) -> Self:
+        """Reject a limited ``train_months`` below pgm level."""
+        if self.train_months != 'all' and self.level != 'pgm':
+            raise ValueError(
+                f'train_months other than "all" is only supported at pgm level, '
+                f'got level {self.level!r}'
+            )
+        return self
 
 
 class PointRegressorConfig(_StepshifterConfigBase):

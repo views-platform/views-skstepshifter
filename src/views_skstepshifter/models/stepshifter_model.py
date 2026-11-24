@@ -89,6 +89,7 @@ class SkStepshifterModel(BaseEstimator):
         # setup storage of fitted models
         self._models_by_target: dict[str, dict[int, object]] = {}
         self._targets = config['regression_targets']
+        self._train_months = config['train_months']
 
         transform_funcs = self._resolve_target_transform(config['target_transform'])
         self._transform_target, self._inverse_target_transform = transform_funcs
@@ -202,10 +203,13 @@ class SkStepshifterModel(BaseEstimator):
         Each label at month ``t`` is paired with the features at month
         ``t - step``, for every unit. All features are used, including the
         targets, which enter as their lagged values. The first ``step``
-        months have no features that far back and provide no labels. Rows
-        with a missing label or incomplete features are dropped.
-        Stage-specific label handling, such as the hurdles' split at zero,
-        happens after this, in ``_fit_by_step``.
+        months have no features that far back and provide no labels. Unless
+        the config's ``train_months`` is ``"all"``, only that many of the
+        last months provide labels, the same months for every step, to
+        bound the size of large training sets. Rows with a missing label or
+        incomplete features are dropped. Stage-specific label handling,
+        such as the hurdles' split at zero, happens after this, in
+        ``_fit_by_step``.
 
         Args:
             X (xr.DataArray): Training features with dims (month, unit,
@@ -222,13 +226,25 @@ class SkStepshifterModel(BaseEstimator):
             and labels of shape (rows,), one row per (month, unit).
 
         Raises:
-            ValueError: If fewer than ``data_threshold`` complete rows
-                remain.
+            ValueError: If the training data is shorter than
+                ``train_months + step`` months, or if fewer than
+                ``data_threshold`` complete rows remain.
         """
-        # features from month t - step, labels from month t
-        X_lagged = X.isel({self._time: slice(None, -step)})
+        n_months = X.sizes[self._time]
+        if self._train_months == 'all':
+            label_start = step
+        else:
+            label_start = n_months - self._train_months
+            if label_start < step:
+                raise ValueError(
+                    f"Step {step}, target '{target}': train_months of "
+                    f'{self._train_months} needs at least '
+                    f'{self._train_months + step} training months, got {n_months}.'
+                )
+        # labels from month t, features from month t - step
+        X_lagged = X.isel({self._time: slice(label_start - step, -step)})
+        y_step = y.isel({self._time: slice(label_start, None)})
         X_step = X_lagged.values.reshape(-1, X_lagged.sizes['feature'])
-        y_step = y.isel({self._time: slice(step, None)})
         y_step = y_step.values.reshape(-1)
 
         keep = ~np.isnan(y_step)

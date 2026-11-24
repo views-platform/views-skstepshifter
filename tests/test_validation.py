@@ -16,7 +16,7 @@ from views_skstepshifter.infrastructure.validation import (
 from .conftest import make_config
 
 VALID = {
-    variant: make_config(variant)
+    variant: {**make_config(variant), 'level': 'cm'}
     for variant in ('point_single', 'point_hurdle', 'dist_single', 'dist_hurdle')
 }
 
@@ -82,7 +82,14 @@ def test_hurdle_estimators_must_match_the_declared_variant(variant, override, fi
         validate_config({**VALID[variant], **override})
 
 
-_SHARED_KEYS = {'parameters', 'rng_seed', 'regression_targets', 'target_transform'}
+_SHARED_KEYS = {
+    'parameters',
+    'rng_seed',
+    'regression_targets',
+    'target_transform',
+    'level',
+    'train_months',
+}
 _DRAW_KEYS = {'pred_samples', 'draw_order'}
 _STAGE_KEYS = {'model_clf', 'model_reg'}
 REQUIRED_KEYS = {
@@ -123,17 +130,49 @@ def test_values_outside_the_contract_are_rejected(variant, field, bad_value):
         validate_config({**VALID[variant], field: bad_value})
 
 
-@pytest.mark.parametrize('field', ['rng_seed', 'pred_samples'])
+@pytest.mark.parametrize('field', ['rng_seed', 'pred_samples', 'train_months'])
 def test_bools_masquerading_as_numbers_are_rejected(field):
     """RED: pydantic's lax mode would coerce True to 1 silently — the
     mode="before" guards must catch the raw bool first."""
     variant = {
         'rng_seed': 'point_single',
         'pred_samples': 'dist_single',
+        'train_months': 'point_single',
     }[field]
     with pytest.raises(ConfigContractError) as error:
-        validate_config({**VALID[variant], field: True})
+        validate_config({**VALID[variant], 'level': 'pgm', field: True})
     assert 'bool' in str(error.value)
+
+
+@pytest.mark.parametrize('variant', VALID)
+@pytest.mark.parametrize('level', ['cm', 'pgm'])
+def test_all_train_months_are_accepted_at_every_level(variant, level):
+    """GREEN: "all" keeps every training month and is valid at any level."""
+    validate_config({**VALID[variant], 'level': level, 'train_months': 'all'})
+
+
+@pytest.mark.parametrize('variant', VALID)
+def test_limited_train_months_are_accepted_at_pgm_level(variant):
+    """GREEN: a pgm config may limit its training labels to a number of
+    months, for every variant."""
+    validate_config({**VALID[variant], 'level': 'pgm', 'train_months': 60})
+
+
+@pytest.mark.parametrize('bad_value', [0, -12, 'ALL', 'none', None, 60.5])
+def test_train_months_outside_the_contract_are_rejected(bad_value):
+    """BEIGE: train_months is "all" or a whole number of at least 1 month;
+    1 is the smallest accepted, anything else fails, naming the field."""
+    validate_config({**VALID['point_single'], 'level': 'pgm', 'train_months': 1})
+    with pytest.raises(ConfigContractError, match='train_months'):
+        validate_config({**VALID['point_single'], 'level': 'pgm', 'train_months': bad_value})
+
+
+@pytest.mark.parametrize('variant', VALID)
+def test_limited_train_months_are_rejected_below_pgm_level(variant):
+    """RED: limited train_months in a cm config fail loudly instead of
+    silently shortening the cm training data."""
+    with pytest.raises(ConfigContractError, match='only supported at pgm level'):
+        validate_config({**VALID[variant], 'train_months': 60})
 
 
 @pytest.mark.parametrize('variant', ['point_hurdle', 'dist_hurdle'])

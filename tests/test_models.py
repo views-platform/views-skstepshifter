@@ -137,6 +137,40 @@ def test_training_rows_pair_labels_with_lagged_features():
         assert x_row.tolist() == expected_x
 
 
+@pytest.mark.parametrize('step', [1, 3])
+def test_train_months_keeps_the_last_months_of_labels_for_every_step(step):
+    """GREEN: with a number of train_months, every step trains on labels
+    from the same last ``train_months`` months, each still paired with the
+    features of the same unit at ``t - step``."""
+    months, units = np.arange(121, 133), np.array([1, 2])
+    features = ['feat1', TARGET]
+    da = encoded_da(months, units, features)
+    model = make_model('point_single', train_months=4)
+    model._time = 'month_id'  # set by fit
+
+    X, y = model._prepare_X_y_step(da, y_for(model, da), step, TARGET, data_threshold=0)
+
+    expected_rows = [(t, u) for t in months[-4:] for u in units]
+    assert len(y) == len(expected_rows)
+    for (t, u), x_row, label in zip(expected_rows, X, y, strict=True):
+        assert label == 2_000_000 + t * 1_000 + u
+        assert x_row[0] == 1_000_000 + (t - step) * 1_000 + u
+
+
+def test_train_months_longer_than_the_data_fails_loudly():
+    """RED: train_months that leave too few months for a step's lag
+    raises, naming the months needed, instead of training on misaligned
+    or silently fewer rows."""
+    months, units = np.arange(121, 127), np.array([1, 2])
+    da = encoded_da(months, units, ['feat1', TARGET])
+    model = make_model('point_single', train_months=5)
+    model._time = 'month_id'  # set by fit
+
+    model._prepare_X_y_step(da, y_for(model, da), 1, TARGET, data_threshold=0)
+    with pytest.raises(ValueError, match='needs at least 7 training months, got 6'):
+        model._prepare_X_y_step(da, y_for(model, da), 2, TARGET, data_threshold=0)
+
+
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)
 def test_predict_covers_every_step_from_the_origin(variant, da):
     """GREEN: predicting from an origin returns one DataArray per target,

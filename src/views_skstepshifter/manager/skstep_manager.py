@@ -74,7 +74,7 @@ class SkStepshifterManager(ForecastingModelManager):
         _save_model: Save a fitted model as a gzip-compressed pickle for
             the current run type.
         _load_model: Load a saved model artifact.
-        _forecast_origins: Return the forecast origins of the run.
+        _get_forecast_origins: Return the forecast origins of the run.
         _evaluate_sweep: Generate evaluation predictions from a model
             trained in a sweep run.
     """
