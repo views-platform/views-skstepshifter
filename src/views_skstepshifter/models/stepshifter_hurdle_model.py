@@ -7,6 +7,7 @@ import numpy as np
 import xarray as xr
 from tqdm import tqdm
 
+from views_skstepshifter.infrastructure.tabpfn import share_tabpfn_models
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
 
                 return TabICLClassifier
             case 'TabPFNClassifier':
+                share_tabpfn_models()
                 from tabpfn import TabPFNClassifier
 
                 return TabPFNClassifier

@@ -3,9 +3,11 @@
 GREEN: every package-owned catalog name resolves to its estimator class
 through the variant's resolver. RED: unknown names fail loudly. The
 sync tests pin wrapper dispatch and the target transforms to the
-validation contract.
+validation contract. The TabPFN tests pin that resolving a TabPFN name
+turns on the built-model sharing its estimators rely on.
 """
 
+import os
 from typing import get_args
 
 import numpy as np
@@ -67,6 +69,31 @@ def test_classifier_catalog_resolves(name):
     """GREEN: each documented classifier name resolves through the
     hurdle's resolver."""
     assert isinstance(hurdle_model()._resolve_clf_model(name), type)
+
+
+TABPFN_RESOLUTIONS = [
+    (point_model, '_resolve_reg_model', 'TabPFNRegressor'),
+    (dist_model, '_resolve_reg_model', 'TabPFNQuantileRegressor'),
+    (hurdle_model, '_resolve_clf_model', 'TabPFNClassifier'),
+]
+
+
+@pytest.mark.parametrize(('make', 'resolver', 'name'), TABPFN_RESOLUTIONS)
+def test_tabpfn_resolution_turns_on_model_sharing(monkeypatch, make, resolver, name):
+    """GREEN: resolving a TabPFN name sets a built-model cache of two
+    entries, so the run's estimators share one model per task instead of
+    holding (and pickling) a copy each."""
+    monkeypatch.delenv('TABPFN_MODEL_CACHE_SIZE', raising=False)
+    getattr(make(), resolver)(name)
+    assert os.environ['TABPFN_MODEL_CACHE_SIZE'] == '2'
+
+
+@pytest.mark.parametrize(('make', 'resolver', 'name'), TABPFN_RESOLUTIONS)
+def test_tabpfn_resolution_keeps_a_user_cache_size(monkeypatch, make, resolver, name):
+    """BEIGE: a cache size the user has already set is never overridden."""
+    monkeypatch.setenv('TABPFN_MODEL_CACHE_SIZE', '5')
+    getattr(make(), resolver)(name)
+    assert os.environ['TABPFN_MODEL_CACHE_SIZE'] == '5'
 
 
 def test_unknown_names_fail_loudly():

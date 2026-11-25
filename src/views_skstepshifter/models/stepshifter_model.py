@@ -11,6 +11,8 @@ from sklearn.base import BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 from tqdm import tqdm
 
+from views_skstepshifter.infrastructure.tabpfn import share_tabpfn_models
+
 logger = logging.getLogger(__name__)
 
 # LightGBM records generated feature names even when fit on arrays, so sklearn
@@ -168,6 +170,7 @@ class SkStepshifterModel(BaseEstimator):
 
                 return TabICLRegressor
             case 'TabPFNRegressor':
+                share_tabpfn_models()
                 from tabpfn import TabPFNRegressor
 
                 return TabPFNRegressor

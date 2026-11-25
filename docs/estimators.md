@@ -154,8 +154,17 @@ The classifier outputs class probabilities.
   [Prior Labs](https://ux.priorlabs.ai) account with the license accepted. On a machine
   without a browser, set `TABPFN_TOKEN` to a token from that account and
   `TABPFN_NO_BROWSER=1`. The weights are cached (`TABPFN_MODEL_CACHE_DIR` sets where), and
-  TabPFN works offline afterwards. A saved model artifact doesn't contain the weights, so
-  the machine that loads it needs them in its cache too.
+  TabPFN works offline afterwards.
+- Saved model artifacts contain the weights, because a pickled TabPFN estimator includes
+  its model. Each checkpoint is about 0.9 GB. The package sets
+  `TABPFN_MODEL_CACHE_SIZE=2` unless it is already set, so all estimators of a run share
+  one model per task and an artifact stores each checkpoint once: about 0.9 GB for one
+  TabPFN stage, 1.8 GB for a hurdle with TabPFN in both stages, plus each estimator's
+  preprocessed training data. Without the cache, every step's estimator would hold its
+  own copy, in memory and in the artifact. Keep the value at 2 or more for hurdles: the
+  classifier and regressor fits alternate, and a single cache entry makes them evict each
+  other. An artifact carries the non-commercial weights, and one fitted on a GPU stores
+  them as GPU tensors, so load it on a machine with a GPU.
 - A GPU in practice: on CPU, TabPFN refuses more than 5,000 training rows. On GPU the
   checkpoint accepts up to 1,000,000 rows and 20,000 features.
 - Don't set `TABPFN_MODEL_VERSION`: it replaces the checkpoint the pinned release loads.

@@ -8,6 +8,7 @@ import xarray as xr
 from views_skstepshifter.distributional.wrappers import (
     DISTRIBUTIONAL_PREDICTION_WRAPPERS,
 )
+from views_skstepshifter.infrastructure.tabpfn import share_tabpfn_models
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
                 return TabICLRegressor
             case 'TabPFNQuantileRegressor':
+                share_tabpfn_models()
                 from tabpfn import TabPFNRegressor
 
                 return TabPFNRegressor
