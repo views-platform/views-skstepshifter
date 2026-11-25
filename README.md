@@ -52,9 +52,9 @@ SK-Stepshifter models are structured around two independent choices — **with o
 
 The estimators behind them are interchangeable, with the following estimators currently supported:
 
-- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`
-- **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output)
-- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`
+- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`
+- **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output), `TabPFNQuantileRegressor` (TabPFN's regressor, sampled the same way)
+- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`, `TabPFNClassifier`
 
 For more information on each estimator, see the [estimator overview](docs/estimators.md).
 
@@ -71,8 +71,11 @@ The package also includes a **dummy version** for each algorithm category — fe
 pip install "views-skstepshifter @ git+https://github.com/views-platform/views-skstepshifter.git"
 ```
 
-The distributional random forest backend additionally needs R with the `drf` package; everything else works without it.
+Algorithm-specific constraints
+- The distributional random forest backend additionally needs R with the `drf` package.
+- The TabPFN weights are licensed for non-commercial use only, and the first download needs a Prior Labs account (see the [estimator overview](docs/estimators.md#tabpfn)). The extra conflicts with views-pipeline-core's `python-dotenv<0.19` pin (through `ingester3`); uv installs resolve it with this package's `override-dependencies`, pip installs need `python-dotenv>=1.2.2` installed over the pin.
 
+The tabular foundation models' weights are pulled from HuggingFace automatically at first use.
 ---
 
 ## 🚀 Usage
@@ -88,14 +91,14 @@ SK-Stepshifter is configured through the standard views-models config scripts. T
 | `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the algorithm keys listed below |
 | `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
 | `prediction_format` | output type | string; the package only supports `"prediction_frame"` |
-| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm variants below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
+| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm variants below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ `TabPFNClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
 
 Which `algorithm` values route where:
 
 | `algorithm` | Variant | Also requires |
 |---|---|---|
-| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, (`DummyRegressor`) | point, single-stage | — |
-| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
+| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`, (`DummyRegressor`) | point, single-stage | — |
+| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, `TabPFNQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
 | `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg` |
 | `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_strategy`, `pred_samples` |
 

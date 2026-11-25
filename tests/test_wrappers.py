@@ -4,7 +4,9 @@ shape every model-level consumer checks at its estimator boundary.
 QRF and NGBoost run in the default suite with tiny estimators (seconds
 on the synthetic panel). DRF is skip-by-default: importing the DRF
 module runs a CRAN install attempt when R's ``drf`` package is
-missing — a network side effect a test suite must never reach.
+missing — a network side effect a test suite must never reach. The
+real-model TabPFN tests are opt-in too (``-m tabpfn``): they need the
+licensed weights, downloaded with a Prior Labs token.
 """
 
 import numpy as np
@@ -97,29 +99,106 @@ class RecordingQuantileModel:
         return np.full((len(X), len(self.levels)), 0.4)
 
 
-@pytest.mark.parametrize('wrapper', ['qrf_predict', 'tabicl_predict'])
+class RecordingPerLevelQuantileModel(RecordingQuantileModel):
+    """Stand-in for TabPFN, which returns one array per quantile level."""
+
+    def predict(self, X, quantiles=None, **_):
+        draws = super().predict(X, quantiles=quantiles)
+        return list(draws.T)
+
+
+QUANTILE_WRAPPERS = [
+    ('qrf_predict', RecordingQuantileModel),
+    ('tabicl_predict', RecordingQuantileModel),
+    ('tabpfn_predict', RecordingPerLevelQuantileModel),
+]
+
+
+@pytest.mark.parametrize('wrapper, stand_in', QUANTILE_WRAPPERS)
 @pytest.mark.parametrize('sample_size', [1, 10])
-def test_quantile_wrappers_request_bin_midpoints(wrapper, sample_size):
-    """BEIGE: both grid backends request the midpoints of ``sample_size``
+def test_quantile_wrappers_request_bin_midpoints(wrapper, stand_in, sample_size):
+    """BEIGE: every grid backend requests the midpoints of ``sample_size``
     equal-probability bins, ``(k + 0.5) / sample_size`` — never the 0 and 1
-    quantiles."""
+    quantiles — and returns a (len(X), sample_size) draw matrix."""
     from views_skstepshifter.distributional import wrappers
 
-    model = RecordingQuantileModel()
-    getattr(wrappers, wrapper)(model, np.zeros((3, 2)), sample_size=sample_size)
+    model = stand_in()
+    draws = getattr(wrappers, wrapper)(model, np.zeros((3, 2)), sample_size=sample_size)
     expected = (np.arange(sample_size) + 0.5) / sample_size
     np.testing.assert_allclose(model.levels, expected)
+    assert draws.shape == (3, sample_size)
 
 
-@pytest.mark.parametrize('wrapper', ['qrf_predict', 'tabicl_predict'])
-def test_quantile_wrappers_leave_draws_unrounded(wrapper):
+@pytest.mark.parametrize('wrapper, stand_in', QUANTILE_WRAPPERS)
+def test_quantile_wrappers_leave_draws_unrounded(wrapper, stand_in):
     """GREEN: the quantile wrappers pass the backend's quantiles through
     unrounded — rounding belongs to the model, after the inverse target
     transform."""
     from views_skstepshifter.distributional import wrappers
 
-    draws = getattr(wrappers, wrapper)(RecordingQuantileModel(), np.zeros((3, 2)), sample_size=4)
+    draws = getattr(wrappers, wrapper)(stand_in(), np.zeros((3, 2)), sample_size=4)
     assert np.allclose(draws, 0.4)
+
+
+class LevelValuedTabPFN:
+    """Stand-in for TabPFN whose every prediction equals its quantile level."""
+
+    def predict(self, X, quantiles=None, **_):
+        return [np.full(len(X), level) for level in quantiles]
+
+
+@pytest.mark.parametrize('n_rows', [3, 4, 5])
+def test_tabpfn_predict_puts_each_level_in_its_own_column(n_rows):
+    """BEIGE: TabPFN's per-level arrays become the draw columns, never the
+    rows — including when the row count equals the number of levels, where
+    a transposed matrix would still have the right shape."""
+    from views_skstepshifter.distributional.wrappers import tabpfn_predict
+
+    draws = tabpfn_predict(LevelValuedTabPFN(), np.zeros((n_rows, 2)), sample_size=4)
+    expected = np.tile((np.arange(4) + 0.5) / 4, (n_rows, 1))
+    np.testing.assert_allclose(draws, expected)
+
+
+@pytest.mark.tabpfn
+def test_tabpfn_predict_returns_seeded_draw_matrix():
+    """GREEN (opt-in): the TabPFN wrapper returns (len(X), sample_size)
+    draws, non-decreasing across the quantile levels, and the same
+    ``random_state`` reproduces them."""
+    pytest.importorskip('tabpfn', reason='tabpfn unavailable — install the tabpfn extra')
+    from tabpfn import TabPFNRegressor
+    from views_skstepshifter.distributional.wrappers import tabpfn_predict
+
+    X, y = panel_xy()
+
+    def draws():
+        model = TabPFNRegressor(n_estimators=1, random_state=42, device='cpu')
+        model.fit(X, y)
+        return tabpfn_predict(model, X, sample_size=10)
+
+    first = draws()
+    assert first.shape == (len(X), 10)
+    assert np.all(np.diff(first, axis=1) >= 0)
+    np.testing.assert_array_equal(first, draws())
+
+
+@pytest.mark.tabpfn
+def test_tabpfn_zero_inflated_preset_draws_exact_zeros():
+    """GREEN (opt-in): with ``presets="zero_inflated"`` on a target with
+    many zeros, the low quantile levels decode to exact zeros and no draw
+    is negative or above the largest training target."""
+    pytest.importorskip('tabpfn', reason='tabpfn unavailable — install the tabpfn extra')
+    from tabpfn import TabPFNRegressor
+    from views_skstepshifter.distributional.wrappers import tabpfn_predict
+
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(300, 2))
+    y = np.where(rng.random(300) < 0.6, 0.0, np.exp(rng.normal(2, 1, 300)))
+    model = TabPFNRegressor(n_estimators=1, random_state=42, device='cpu', presets='zero_inflated')
+    model.fit(X, y)
+    draws = tabpfn_predict(model, X, sample_size=10)
+    assert np.any(draws == 0)
+    assert np.all(draws >= 0)
+    assert np.all(draws <= y.max())
 
 
 @pytest.mark.drf

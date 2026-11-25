@@ -33,6 +33,7 @@ PointRegressorName = Literal[
     'RandomForestRegressor',
     'DummyRegressor',
     'TabICLRegressor',
+    'TabPFNRegressor',
 ]
 DistributionalRegressorName = Literal[
     'NGBoostRegressor',
@@ -40,6 +41,7 @@ DistributionalRegressorName = Literal[
     'DistributionalRandomForestRegressor',
     'DummyDistributionalRegressor',
     'TabICLQuantileRegressor',
+    'TabPFNQuantileRegressor',
 ]
 ClassifierName = Literal[
     'XGBClassifier',
@@ -47,6 +49,7 @@ ClassifierName = Literal[
     'LGBMClassifier',
     'DummyClassifier',
     'TabICLClassifier',
+    'TabPFNClassifier',
 ]
 POINT_REGRESSORS = frozenset(get_args(PointRegressorName))
 DISTRIBUTIONAL_REGRESSORS = frozenset(get_args(DistributionalRegressorName))

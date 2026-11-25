@@ -135,6 +135,52 @@ as an evenly spaced grid. The classifier outputs class probabilities.
 
 ---
 
+## TabPFN
+
+**Config names:** `TabPFNRegressor` (point), `TabPFNQuantileRegressor` (distributional),
+`TabPFNClassifier` (classifier)
+
+TabPFN is a tabular foundation model like TabICL: a transformer pretrained on synthetic
+tabular datasets that reads the training rows as context and predicts the new rows by
+in-context learning. The package uses the TabPFN-3.5 checkpoint, which the pinned `tabpfn`
+release loads by default. The regressor predicts a distribution over the target. `TabPFNRegressor`
+uses its mean, and `TabPFNQuantileRegressor` takes its quantiles as an evenly spaced grid.
+The classifier outputs class probabilities.
+
+**Requirements:**
+
+- The `tabpfn` extra: `pip install "views-skstepshifter[tabpfn]"`.
+- The model weights are licensed for non-commercial use only. The first download needs a
+  [Prior Labs](https://ux.priorlabs.ai) account with the license accepted. On a machine
+  without a browser, set `TABPFN_TOKEN` to a token from that account and
+  `TABPFN_NO_BROWSER=1`. The weights are cached (`TABPFN_MODEL_CACHE_DIR` sets where), and
+  TabPFN works offline afterwards. A saved model artifact doesn't contain the weights, so
+  the machine that loads it needs them in its cache too.
+- A GPU in practice: on CPU, TabPFN refuses more than 5,000 training rows. On GPU the
+  checkpoint accepts up to 1,000,000 rows and 20,000 features.
+- Don't set `TABPFN_MODEL_VERSION`: it replaces the checkpoint the pinned release loads.
+
+**Zero-inflated preset:** `TabPFNRegressor` and `TabPFNQuantileRegressor` accept
+`presets="zero_inflated"` in `parameters`. It models the zeros as a point mass of the
+predicted distribution instead of the low tail: positive targets are log-transformed, zeros
+sit below them, and predictions in that region decode to exactly 0. Its readout also drops
+all predicted mass above the largest training target, so no forecast exceeds the training
+maximum. That ceiling matters most with a limited `train_months`. The preset is meant for
+single-stage models with `target_transform: identity`:
+
+- With `log1p`, the preset takes the log of an already log-transformed target.
+- In hurdles it has no zeros to model, because the regressor is fit on positive rows only;
+  the classifier stage already plays that role.
+
+The classifier has no such preset.
+
+- API docs: [PriorLabs/TabPFN](https://github.com/PriorLabs/TabPFN)
+- Reference: Jäger et al. (2026), *TabPFN-3.5: Technical Report*.
+  [arXiv:2609.17895](https://arxiv.org/abs/2609.17895)
+- Weights license: [Prior-Labs/tabpfn_3_5](https://huggingface.co/Prior-Labs/tabpfn_3_5/blob/main/LICENSE)
+
+---
+
 ## Dummies
 
 **Config names:** `DummyRegressor` (point), `DummyDistributionalRegressor`

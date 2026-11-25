@@ -109,6 +109,10 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
                 from tabicl import TabICLRegressor
 
                 return TabICLRegressor
+            case 'TabPFNQuantileRegressor':
+                from tabpfn import TabPFNRegressor
+
+                return TabPFNRegressor
             case _:
                 raise ValueError(
                     f'Model {func_name} is not a valid forecasting model or is not supported now. '

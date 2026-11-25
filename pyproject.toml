@@ -28,11 +28,21 @@ dependencies = [
     # may need to be revisited in terms of compatibility
     "rpy2>=3.6.9",
     "views_datafactory==1.17.0",
+    "tabpfn==10.2.0",
 ]
+
 
 [dependency-groups]
 dev = [
     "pytest>=9.0.3,<10.0.0",
+]
+
+[tool.uv]
+# tabpfn needs pydantic-settings, which needs python-dotenv>=0.21, while core's
+# ingester3==2.1.1 pins python-dotenv<0.19. ingester3 only calls find_dotenv and
+# load_dotenv, which python-dotenv 1.x keeps. Remove once core lifts the pin.
+override-dependencies = [
+    "python-dotenv>=1.2.2",
 ]
 
 [build-system]

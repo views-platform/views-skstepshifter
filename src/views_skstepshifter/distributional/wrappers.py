@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     # Type-only imports for the DISTRIBUTIONAL_PREDICTION_WRAPPERS annotations.
     from quantile_forest import RandomForestQuantileRegressor
     from tabicl import TabICLRegressor
+    from tabpfn import TabPFNRegressor
 
     from views_skstepshifter.distributional.drf import (
         DistributionalRandomForestRegressor,
@@ -86,6 +87,18 @@ def tabicl_predict(model: TabICLRegressor, X, sample_size: int) -> np.ndarray:
     return y_hat
 
 
+def tabpfn_predict(model: TabPFNRegressor, X, sample_size: int) -> np.ndarray:
+    """Return TabPFN regressor predictions in the standard draw format.
+
+    The draws are TabPFN's predicted quantiles at evenly spaced levels.
+    TabPFN returns one array per level, which become the draw columns.
+    """
+    quantiles = quantile_midpoints(sample_size)
+    per_level = model.predict(X, output_type='quantiles', quantiles=quantiles)
+    y_hat = np.column_stack(per_level)
+    return y_hat
+
+
 # Keyed by the config's regressor names, which must match the models' resolvers.
 DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'NGBoostRegressor': ngb_predict,
@@ -93,4 +106,5 @@ DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'DistributionalRandomForestRegressor': drf_predict,
     'DummyDistributionalRegressor': dummy_predict,
     'TabICLQuantileRegressor': tabicl_predict,
+    'TabPFNQuantileRegressor': tabpfn_predict,
 }
