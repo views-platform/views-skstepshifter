@@ -4,13 +4,14 @@ from functools import cache
 
 import numpy as np
 import xarray as xr
-from tqdm import tqdm
 
-BUFFER_VARIABLES = ['lr_ged_sb', 'lr_ged_ns', 'lr_ged_os']
+FATALITY_VARIABLES = ['lr_ged_sb', 'lr_ged_ns', 'lr_ged_os']
 
 
 # Spatial diffusion
-def adjust_dateline_neighbors(pgid: int, simple_neighbors: list[int], grid_width: int = 720) -> list[int]:
+def adjust_dateline_neighbors(
+    pgid: int, simple_neighbors: list[int], grid_width: int = 720
+) -> list[int]:
     """Adjust neighbor IDs for dateline wrapping in the PRIO-GRID.
 
     Corrects neighbor IDs calculated via simple arithmetic when the central
@@ -108,10 +109,12 @@ def add_grid_buffer_features(da: xr.DataArray) -> xr.DataArray:
     """
     unit = da.dims[1]
     if unit != 'priogrid_id':
-        raise ValueError(f"Grid buffer features need PRIO-GRID data with unit 'priogrid_id', got {unit!r}.")
-    variables = [var for var in BUFFER_VARIABLES if var in da['feature'].values]
+        raise ValueError(
+            f"Grid buffer features need PRIO-GRID data with unit 'priogrid_id', got {unit!r}."
+        )
+    variables = [var for var in FATALITY_VARIABLES if var in da['feature'].values]
     if not variables:
-        raise ValueError(f'None of the fatality variables {BUFFER_VARIABLES} is in the data.')
+        raise ValueError(f'None of the fatality variables {FATALITY_VARIABLES} is in the data.')
 
     pgids = da[unit].values
     position = {pgid: i for i, pgid in enumerate(pgids)}  # where each cell sits in the data
@@ -126,7 +129,11 @@ def add_grid_buffer_features(da: xr.DataArray) -> xr.DataArray:
     buffer_da = xr.DataArray(
         buffer,
         dims=da.dims,
-        coords={da.dims[0]: da[da.dims[0]].values, unit: pgids, 'feature': [f'{var}_buffer' for var in variables]},
+        coords={
+            da.dims[0]: da[da.dims[0]].values,
+            unit: pgids,
+            'feature': [f'{var}_buffer' for var in variables],
+        },
     )
     return xr.concat([da, buffer_da], dim='feature')
 
@@ -140,8 +147,8 @@ def add_conflict_history_features(da: xr.DataArray, max_duration: int) -> xr.Dat
 
     Args:
         da (xr.DataArray): Data with dims (month, unit, feature).
-        max_duration (int): Number of months that caps both durations, is the peace duration
-            before the first violence, and is the window the past frequency counts over.
+        max_duration (int): Number of months that caps both durations and is the window the
+            past frequency counts over.
 
     Returns:
         xr.DataArray: The input with three features appended per fatality variable it holds.
@@ -149,9 +156,9 @@ def add_conflict_history_features(da: xr.DataArray, max_duration: int) -> xr.Dat
     Raises:
         ValueError: If the data holds none of the fatality variables.
     """
-    variables = [var for var in BUFFER_VARIABLES if var in da['feature'].values]
+    variables = [var for var in FATALITY_VARIABLES if var in da['feature'].values]
     if not variables:
-        raise ValueError(f'None of the fatality variables {BUFFER_VARIABLES} is in the data.')
+        raise ValueError(f'None of the fatality variables {FATALITY_VARIABLES} is in the data.')
 
     time, unit = da.dims[0], da.dims[1]
     da = da.sortby(time)
@@ -159,15 +166,10 @@ def add_conflict_history_features(da: xr.DataArray, max_duration: int) -> xr.Dat
     # the helpers expect dummies: 1 for a month with violence, 0 without, NaN without data
     dummies = np.where(np.isnan(values), np.nan, (values > 0).astype(float))
 
-    peace = np.zeros_like(dummies)
-    violence = np.zeros_like(dummies)
-    frequency = np.zeros_like(dummies)
-    for v, var in enumerate(variables):
-        for i in tqdm(range(dummies.shape[1]), desc=f'{var} history'):
-            series = dummies[:, i, v]
-            peace[:, i, v] = peace_duration(series, max_duration)
-            violence[:, i, v] = violence_duration(series, max_duration)
-            frequency[:, i, v] = past_violence_frequency(series, max_duration)
+    # every cell and variable is its own time series; the helpers handle them all at once
+    peace = peace_duration(dummies, max_duration)
+    violence = violence_duration(dummies, max_duration)
+    frequency = past_violence_frequency(dummies, max_duration)
 
     names = [
         *(f'{var}_peace_duration' for var in variables),
@@ -185,43 +187,43 @@ def add_conflict_history_features(da: xr.DataArray, max_duration: int) -> xr.Dat
 def peace_duration(dummies: np.ndarray, limit: int) -> np.ndarray:
     """
     Calculates the number of time units (assumed are months) there has been NO violence
-    based on an array of dummies representing a time series of whether violence has occurred.
+    based on dummies representing time series of whether violence has occurred.
+
+    The months are gone through in order, and each month updates all time series at once.
 
     Args:
-        dummies (np.ndarray): array representing a time series of violence consisting
-            of only 0 and 1 values, indicating whether violence was present (1)
-            or not (0), and NaN without data.
-        limit (int): maximum duration in months, which is also the value before the first
-            violence.
+        dummies (np.ndarray): time series of violence along the first axis, one or more
+            series along the other axes; 1 where violence was present, 0 where not and
+            NaN without data.
+        limit (int): maximum duration in months. Before the first violence, peace counts
+            from the first month with data.
 
     Returns:
         np.ndarray: number of uninterrupted 0 values counting backwards from each month,
-            capped at the limit, NaN in months without data.
+            capped at the limit, NaN in months without data; the shape of ``dummies``.
     """
-    # no violence in any month with data: peace lasts the full limit throughout
-    if np.nansum(dummies) == 0:
-        return np.where(np.isnan(dummies), np.nan, limit)
-    durations = np.full(len(dummies), np.nan)
-    d = limit  # before the first violence, peace counts as lasting the full limit
-    violence = 0  # the state before the series; months without data never get a value
-    for t, x in enumerate(dummies):
-        # NA condition
-        if np.isnan(x):
-            continue
+    durations = np.full(dummies.shape, np.nan)
+    d = np.zeros(
+        dummies.shape[1:]
+    )  # before the first violence, peace counts from the start of the data
+    violence = np.zeros(dummies.shape[1:])  # convention: initialize as "no prior violence"
+    for t, x in enumerate(dummies):  # x: this month's value of every series
+        # NA condition: a series without data this month keeps its state and gets no value
+        has_data = ~np.isnan(x)
+        violence_after_peace = has_data & (x == 1) & (violence == 0)
+        peace_after_violence = has_data & (x == 0) & (violence == 1)
+        peace_after_peace = has_data & (x == 0) & (violence == 0)
         # duration logic
-        if (x == 1) & (violence == 0):
-            d = 0
-            violence = 1
-        elif (x == 0) & (violence == 1):
-            d += 1
-            violence = 0
-        elif (x == 0) & (violence == 0):
-            d += 1
-        # path (x == 1) & (violence == 1):
+        d = np.where(violence_after_peace, 0, d)
+        violence = np.where(violence_after_peace, 1, violence)
+        d = np.where(peace_after_violence, d + 1, d)
+        violence = np.where(peace_after_violence, 0, violence)
+        d = np.where(peace_after_peace, d + 1, d)
+        # path (x == 1) & (violence == 1): violence after violence
         # violence == 1: violence in previous month => d == 0
         # x == 1: violence in current month, d stays 0
-        # no action needed
-        durations[t] = d
+        # d already initialized to 0 or set to 0, no action needed
+        durations[t] = np.where(has_data, d, np.nan)
     return np.minimum(durations, limit)
 
 
@@ -229,71 +231,70 @@ def peace_duration(dummies: np.ndarray, limit: int) -> np.ndarray:
 def violence_duration(dummies: np.ndarray, limit: int) -> np.ndarray:
     """
     Calculates the number of time units (assumed are months) there has been ANY violence
-    based on an array of dummies representing a time series of whether violence has occurred.
+    based on dummies representing time series of whether violence has occurred.
+
+    The months are gone through in order, and each month updates all time series at once.
 
     Args:
-        dummies (np.ndarray): array representing a time series of violence consisting
-            of only 0 and 1 values, indicating whether violence was present (1)
-            or not (0), and NaN without data.
+        dummies (np.ndarray): time series of violence along the first axis, one or more
+            series along the other axes; 1 where violence was present, 0 where not and
+            NaN without data.
         limit (int): maximum duration in months.
 
     Returns:
         np.ndarray: number of uninterrupted 1 values counting backwards from each month,
-            capped at the limit, NaN in months without data.
+            capped at the limit, NaN in months without data; the shape of ``dummies``.
     """
-    # no violence in any month with data: no violence duration throughout
-    if np.nansum(dummies) == 0:
-        return np.where(np.isnan(dummies), np.nan, 0.0)
-    durations = np.full(len(dummies), np.nan)
-    d = 0
-    violence = 0  # the state before the series; months without data never get a value
-    for t, x in enumerate(dummies):
-        # NA condition
-        if np.isnan(x):
-            continue
+    durations = np.full(dummies.shape, np.nan)
+    d = np.zeros(dummies.shape[1:])
+    violence = np.zeros(dummies.shape[1:])  # convention: initialize as "no prior violence"
+    for t, x in enumerate(dummies):  # x: this month's value of every series
+        # NA condition: a series without data this month keeps its state and gets no value
+        has_data = ~np.isnan(x)
+        violence_after_peace = has_data & (x == 1) & (violence == 0)
+        violence_after_violence = has_data & (x == 1) & (violence == 1)
+        peace_after_violence = has_data & (x == 0) & (violence == 1)
         # duration logic
-        if (x == 1) & (violence == 0):
-            d = 1
-            violence = 1
-        elif (x == 1) & (violence == 1):
-            d += 1
-        elif (x == 0) & (violence == 1):
-            d = 0
-            violence = 0
+        d = np.where(violence_after_peace, 1, d)
+        violence = np.where(violence_after_peace, 1, violence)
+        d = np.where(violence_after_violence, d + 1, d)
+        d = np.where(peace_after_violence, 0, d)
+        violence = np.where(peace_after_violence, 0, violence)
         # path (x == 0) & (violence == 0):
         # violence == 0: no violence in previous month => d == 0
         # x == 0: no violence in current month, d stays 0
-        # no action needed
-        durations[t] = d
+        # d already initialized to 0 or set to 0, no action needed
+        durations[t] = np.where(has_data, d, np.nan)
     return np.minimum(durations, limit)
 
 
-def past_violence_frequency(dummy_series: np.ndarray, timeframe: int) -> np.ndarray:
+def past_violence_frequency(dummies: np.ndarray, limit: int) -> np.ndarray:
     """
-    Calculates the share of months with violence in the specified timeframe based on an
-    array recording the occurence of violence over time.
+    Calculates the share of months with violence in the specified timeframe based on
+    dummies recording the occurence of violence over time.
 
 
     Args:
-        dummy_series (np.ndarray): array representing a time series of violence
-            consisting of only 0 and 1 values, indicating whether violence was present (1)
-            or not (0), and NaN without data.
-        timeframe (int): Number of months to consider.
+        dummies (np.ndarray): time series of violence along the first axis, one or more
+            series along the other axes; 1 where violence was present, 0 where not and
+            NaN without data.
+        limit (int): Number of months to consider.
 
     Returns:
         np.ndarray: share of months with violence among the months with data in the
-            timeframe up to and including each month, NaN in months without data.
+            timeframe up to and including each month, NaN in months without data; the
+            shape of ``dummies``.
     """
     # occurrences up to each month, minus those up to the month before the window
-    counts = np.cumsum(np.nan_to_num(dummy_series))
+    counts = np.cumsum(np.nan_to_num(dummies), axis=0)
     counts_before_window = np.zeros_like(counts)
-    counts_before_window[timeframe:] = counts[:-timeframe]
+    counts_before_window[limit:] = counts[:-limit]
     # the same for the months with data, which are fewer at the start of the series
-    available = np.cumsum(~np.isnan(dummy_series))
+    available = np.cumsum(~np.isnan(dummies), axis=0)
     available_before_window = np.zeros_like(available)
-    available_before_window[timeframe:] = available[:-timeframe]
+    available_before_window[limit:] = available[:-limit]
     # a month with data always counts itself, so only months without data could divide by 0
     frequency = (counts - counts_before_window) / np.maximum(available - available_before_window, 1)
     # months without data stay without a value
-    frequency[np.isnan(dummy_series)] = np.nan
+    frequency[np.isnan(dummies)] = np.nan
     return frequency

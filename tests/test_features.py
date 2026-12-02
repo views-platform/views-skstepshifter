@@ -79,14 +79,15 @@ def test_buffer_needs_a_fatality_variable():
 @pytest.mark.parametrize(
     ('series', 'peace', 'violence'),
     [
-        ([0, 0, 1, 0], [120, 120, 0, 1], [0, 0, 1, 0]),
+        ([0, 0, 1, 0], [1, 2, 0, 1], [0, 0, 1, 0]),
         ([1, 1, 0, 0, 1, 0], [0, 0, 1, 2, 0, 1], [1, 2, 0, 0, 1, 0]),
         ([NAN, 1, NAN, 0], [NAN, 0, NAN, 1], [NAN, 1, NAN, 0]),
     ],
 )
 def test_durations_count_back_to_the_last_change(series, peace, violence):
     """GREEN: peace counts the months since the last violence, violence the
-    uninterrupted violent months; peace before any violence is the limit."""
+    uninterrupted violent months; before any violence, peace counts from the
+    start of the data."""
     dummies = np.array(series, dtype=float)
     np.testing.assert_array_equal(peace_duration(dummies, 120), peace)
     np.testing.assert_array_equal(violence_duration(dummies, 120), violence)
@@ -98,13 +99,17 @@ def test_durations_are_capped_at_the_limit():
     np.testing.assert_array_equal(peace_duration(np.r_[1.0, np.zeros(4)], 3), [0, 1, 2, 3, 3])
 
 
-@pytest.mark.parametrize('series', [[NAN, NAN, NAN], [NAN, 0, 0], [0, 0, 0]])
-def test_no_violence_gives_the_limit_and_keeps_missing_months(series):
-    """BEIGE: without any violence, peace is the limit and violence and
-    frequency 0 in every month with data; months without data stay NaN."""
+@pytest.mark.parametrize(
+    ('series', 'peace'),
+    [([NAN, NAN, NAN], [NAN, NAN, NAN]), ([NAN, 0, 0], [NAN, 1, 2]), ([0, 0, 0], [1, 2, 2])],
+)
+def test_no_violence_counts_peace_up_to_the_limit_and_keeps_missing_months(series, peace):
+    """BEIGE: without any violence, peace counts the months with data up to
+    the limit, and violence and frequency are 0; months without data stay
+    NaN."""
     dummies = np.array(series, dtype=float)
     missing = np.isnan(dummies)
-    np.testing.assert_array_equal(peace_duration(dummies, 120), np.where(missing, NAN, 120))
+    np.testing.assert_array_equal(peace_duration(dummies, 2), peace)
     np.testing.assert_array_equal(violence_duration(dummies, 120), np.where(missing, NAN, 0))
     np.testing.assert_array_equal(past_violence_frequency(dummies, 12), np.where(missing, NAN, 0))
 
@@ -127,5 +132,19 @@ def test_history_features_are_appended_per_variable():
         for var in ('lr_ged_sb', 'lr_ged_ns')
         for name in ('peace_duration', 'violence_duration', 'past_frequency')
     )
-    np.testing.assert_array_equal(out.sel(feature='lr_ged_sb_peace_duration', priogrid_id=1), [12, 0, 1])
+    np.testing.assert_array_equal(out.sel(feature='lr_ged_sb_peace_duration', priogrid_id=1), [1, 0, 1])
     np.testing.assert_array_equal(out.sel(feature='lr_ged_sb_violence_duration', priogrid_id=1), [0, 1, 0])
+
+
+@pytest.mark.parametrize('helper', [peace_duration, violence_duration, past_violence_frequency])
+def test_helpers_treat_every_series_on_its_own(helper):
+    """GREEN: given many series at once, along the axes after the month axis,
+    each series gets the same result as on its own."""
+    rng = np.random.default_rng(0)
+    dummies = (rng.uniform(size=(40, 6, 2)) < 0.3).astype(float)
+    dummies[:5, 1, 0] = NAN
+    dummies[rng.uniform(size=dummies.shape) < 0.1] = NAN
+    together = helper(dummies, 12)
+    for unit in range(dummies.shape[1]):
+        for variable in range(dummies.shape[2]):
+            np.testing.assert_array_equal(together[:, unit, variable], helper(dummies[:, unit, variable], 12))

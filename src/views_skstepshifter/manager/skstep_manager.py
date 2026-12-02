@@ -140,12 +140,16 @@ class SkStepshifterManager(ForecastingModelManager):
             )
 
         da = feature_frame_to_xarray(ff)
-        
+
         if self.configs['extended_conflict_features']:
+            logger.info(
+                f'Adding extended conflict features with history set to '
+                f'{self.configs["history_duration"]} months).'
+            )
             da = add_conflict_history_features(da, max_duration=self.configs['history_duration'])
             if self.configs['level'] == 'pgm':
                 da = add_grid_buffer_features(da)
-                        
+
         self._da = impute_training_data(
             da,
             targets=self.configs['regression_targets'],
