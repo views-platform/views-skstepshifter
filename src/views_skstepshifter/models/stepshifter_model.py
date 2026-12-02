@@ -203,7 +203,7 @@ class SkStepshifterModel(BaseEstimator):
         y: xr.DataArray,
         step: int,
         target: str,
-        data_threshold: int = 10000,
+        data_threshold: int = 1000,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Build the feature matrix and labels for one forecast step.
 

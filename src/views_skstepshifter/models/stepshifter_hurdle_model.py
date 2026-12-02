@@ -93,7 +93,7 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
                 )
 
     def _fit_by_step(
-        self, X: xr.DataArray, y: xr.DataArray, target: str, pos_threshold: int = 1000
+        self, X: xr.DataArray, y: xr.DataArray, target: str, pos_threshold: int = 100
     ) -> dict[int, Any]:
         """Fit the classifier and the regressor for each forecast step of a target.
 
