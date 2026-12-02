@@ -144,7 +144,7 @@ class SkStepshifterManager(ForecastingModelManager):
         if self.configs['extended_conflict_features']:
             logger.info(
                 f'Adding extended conflict features with history set to '
-                f'{self.configs["history_duration"]} months).'
+                f'{self.configs["history_duration"]} months.'
             )
             da = add_conflict_history_features(da, max_duration=self.configs['history_duration'])
             if self.configs['level'] == 'pgm':
