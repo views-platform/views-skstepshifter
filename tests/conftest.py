@@ -126,6 +126,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
         'rng_seed': 42,
         'target_transform': 'identity',
         'train_months': 'all',
+        'extended_conflict_features': False,
         'algorithm': {
             'point_single': 'RandomForestRegressor',
             'point_hurdle': 'SkStepshifterHurdleModel',
@@ -335,7 +336,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
         '        "pred_samples": 5, "hurdle_strategy": "shares",\n'
         '        "target_transform": "identity", "draw_order": "sorted",\n'
-        '        "train_months": "all",\n'
+        '        "train_months": "all", "extended_conflict_features": False,\n'
         '        "model_clf": "DummyClassifier",\n'
         '        "model_reg": "DummyDistributionalRegressor"}\n'
     )

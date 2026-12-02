@@ -83,6 +83,7 @@ def test_hurdle_estimators_must_match_the_declared_variant(variant, override, fi
 
 
 _SHARED_KEYS = {
+    'extended_conflict_features',
     'parameters',
     'rng_seed',
     'regression_targets',
@@ -190,3 +191,52 @@ def test_errors_are_config_contract_errors_not_raw_validation_errors():
         validate_config({**VALID['point_single'], 'parameters': [1, 2]})
     assert str(error.value).startswith('views-skstepshifter config contract violated:')
     assert 'parameters' in str(error.value)
+
+
+@pytest.mark.parametrize('variant', VALID)
+@pytest.mark.parametrize('level', ['cm', 'pgm'])
+@pytest.mark.parametrize('history_duration', [1, 120])
+def test_extended_conflict_features_with_a_history_duration_are_accepted(variant, level, history_duration):
+    """GREEN: with the extended conflict features on, a history_duration in
+    months is valid for every variant at any level."""
+    keys = {'extended_conflict_features': True, 'history_duration': history_duration}
+    validate_config({**VALID[variant], 'level': level, **keys})
+
+
+@pytest.mark.parametrize('variant', VALID)
+def test_history_duration_may_stay_while_the_features_are_off(variant):
+    """GREEN: with the extended conflict features off, history_duration is
+    unused but allowed, so a sweep can switch the features with a fixed
+    duration."""
+    validate_config({**VALID[variant], 'extended_conflict_features': False, 'history_duration': 120})
+
+
+@pytest.mark.parametrize('variant', VALID)
+@pytest.mark.parametrize('missing', [{}, {'history_duration': None}])
+def test_extended_conflict_features_require_a_history_duration(variant, missing):
+    """RED: with the extended conflict features on, a missing or None
+    history_duration fails, naming it, instead of defaulting the history
+    window."""
+    with pytest.raises(ConfigContractError, match='history_duration'):
+        validate_config({**VALID[variant], 'extended_conflict_features': True, **missing})
+
+
+@pytest.mark.parametrize(
+    ('key', 'bad_value'),
+    [
+        ('history_duration', 0),
+        ('history_duration', -1),
+        ('history_duration', True),
+        ('history_duration', 12.5),
+        ('extended_conflict_features', 1),
+        ('extended_conflict_features', 'yes'),
+        ('extended_conflict_features', None),
+    ],
+)
+def test_conflict_feature_keys_outside_the_contract_are_rejected(key, bad_value):
+    """BEIGE: history_duration is at least 1 month and a true integer;
+    extended_conflict_features is a true bool, not a value pydantic would
+    coerce."""
+    keys = {'extended_conflict_features': True, 'history_duration': 120, key: bad_value}
+    with pytest.raises(ConfigContractError, match=key):
+        validate_config({**VALID['dist_hurdle'], **keys})

@@ -100,11 +100,17 @@ class _StepshifterConfigBase(BaseModel):
     """Configuration fields shared by all model variants.
 
     ``train_months`` sets how many of the last training months provide
-    labels: ``"all"``, or a number of months.
+    labels: ``"all"``, or a number of months. ``extended_conflict_features``
+    switches on the conflict features the manager derives from the fatality
+    variables, and ``history_duration`` is the number of months that caps
+    their history; it is required with the features and unused without them.
 
     Methods:
         _rng_seed_not_bool: Reject a bool ``rng_seed``.
         _train_months_not_bool: Reject a bool ``train_months``.
+        _history_duration_not_bool: Reject a bool ``history_duration``.
+        _history_duration_with_the_features: Require ``history_duration``
+            when the extended conflict features are on.
     """
 
     model_config = ConfigDict(extra='ignore')
@@ -114,6 +120,8 @@ class _StepshifterConfigBase(BaseModel):
     regression_targets: list[str] = Field(min_length=1)
     target_transform: Literal['identity', 'log1p']
     train_months: Annotated[int, Field(ge=1)] | Literal['all']
+    extended_conflict_features: bool = Field(strict=True)
+    history_duration: Annotated[int, Field(ge=1)] | None = None
 
     @field_validator('rng_seed', mode='before')
     @classmethod
@@ -126,6 +134,19 @@ class _StepshifterConfigBase(BaseModel):
     def _train_months_not_bool(cls, value: int | str) -> int | str:
         """Reject a bool ``train_months``."""
         return _reject_bool(value, 'train_months')
+
+    @field_validator('history_duration', mode='before')
+    @classmethod
+    def _history_duration_not_bool(cls, value: int | None) -> int | None:
+        """Reject a bool ``history_duration``."""
+        return _reject_bool(value, 'history_duration')
+
+    @model_validator(mode='after')
+    def _history_duration_with_the_features(self) -> Self:
+        """Require ``history_duration`` when the extended conflict features are on."""
+        if self.extended_conflict_features and self.history_duration is None:
+            raise ValueError('history_duration is required when extended_conflict_features is true')
+        return self
 
 
 class PointRegressorConfig(_StepshifterConfigBase):
@@ -239,6 +260,11 @@ def validate_config(config: Mapping[str, Any]) -> None:
             f'{sorted(DISTRIBUTIONAL_REGRESSORS | POINT_REGRESSORS | {_DISTRIBUTIONAL_HURDLE_ALGORITHM, _POINT_HURDLE_ALGORITHM})}.'
         )
 
+    _validate_schema(schema, config)
+
+
+def _validate_schema(schema: type[BaseModel], config: Mapping[str, Any]) -> None:
+    """Validate the keys of a config that a schema defines, and fail with every failing field listed."""
     payload = {key: config[key] for key in schema.model_fields if key in config}
     try:
         schema.model_validate(payload)

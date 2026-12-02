@@ -45,6 +45,8 @@ SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles.
 
 ## ✨ Features
 
+### Modelling Architecture
+
 SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
 
 - **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target is above zero, and a regressor estimates the level given that it is. This suits the zero-inflated count targets in conflict forecasting.
@@ -59,6 +61,10 @@ The estimators behind them are interchangeable, with the following estimators cu
 For more information on each estimator, see the [estimator overview](docs/estimators.md).
 
 The package also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
+
+# Spatio-Temporal Relationships
+
+Conflict patterns exhibit strong autocorrelation across space and time. Since the stepshifter logic does not natively account for distance in space and time across spatio-temporal units, accounting for these effects requires targeted feature engineering. While the package does not address this issue extensively, it includes utility functions and an option to create a basic set of features derived from fatality counts aimed at representing these relationships.
 
 ---
 
@@ -112,6 +118,9 @@ Which `algorithm` values route where:
 | `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
 | `draw_order` | Output consistency toggle across distributional algorithms - sorted vs. randomized draws. | str - `"sorted"` (each cell's draws ascending, zeros first) or `"randomized"` (shuffled per cell); distributional variants only |
 | `target_transform` | Transform applied to the training labels, inverted on every prediction before the output check. Labels only; features stay raw. | str - `"identity"` or `"log1p"` |
+| `train_months` | How many of the last training months provide labels, the same months for every step. May break at very low values due to a minimum training data gate (1,000 rows; 100 positives) in the data selection logic. | `"all"`, or an integer ≥ 1 |
+| `extended_conflict_features` | Toggle to derive additional conflict features for each fatality count variable (neighborhood sums `<target>_buffer`, pgm only; conflict history features `<target>_peace_duration`, `<target>_violence_duration` and `<target>_past_frequency`). Created since the datafactory only carries the basic counts, while viewser includes several conflict dynamics features directly. | bool |
+| `history_duration` | The number of months considered for the calculation of conflict history features; caps duration features and determines the reference for past frequency. Required if `extended_conflict_features` is True. | integer ≥ 1 |
 | `skip_predictions_delivery` | Platform key, whether to skip writing prediction parquet files during evaluation. | bool, required due to `prediction_format = "prediction_frame"` |
 
 Configs are validated before anything runs — unknown estimator names, mismatched hurdle stages (e.g. a distributional regressor in a point hurdle), missing seeds, or wrong `parameters` shapes fail immediately with a message naming the valid options.
@@ -138,6 +147,8 @@ hyperparameters = {
     'rng_seed': 9999,
     'parameters': {'n_estimators': 100, 'max_depth': 4},
     'target_transform': 'identity',
+    'train_months': 'all',
+    'extended_conflict_features': False,
     'skip_predictions_delivery': True,
 }
 ```
@@ -171,6 +182,9 @@ hyperparameters = {
     'hurdle_strategy': 'shares',
     'pred_samples': 1000,
     'target_transform': 'identity',
+    'train_months': 'all',
+    'extended_conflict_features': True,
+    'history_duration': 120,
     'skip_predictions_delivery': True,
 }
 ```
