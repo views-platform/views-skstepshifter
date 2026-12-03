@@ -59,6 +59,14 @@ class CertainClassifier:
         return np.tile([0.0, 1.0], (len(X), 1))
 
 
+class FixedProbabilityClassifier:
+    def __init__(self, probabilities):
+        self.probabilities = np.asarray(probabilities, dtype=float)
+
+    def predict_proba(self, X):
+        return np.column_stack([1 - self.probabilities, self.probabilities])
+
+
 def y_for(model, da, target=TARGET):
     """Labels as fit passes them to ``_fit_by_step``: the target column in
     the declared transform's space."""
@@ -212,6 +220,31 @@ def test_hurdle_positive_stage_is_floored_at_one(variant, raw_value, expected, d
     model = fit_model(variant, da)
     replace_first_step_model(model, variant, raw_value)
     assert (predict_first_step(model, da).values == expected).all()
+
+
+@pytest.mark.parametrize('hurdle_strategy', ['shares', 'quantiles'])
+def test_hurdle_regression_is_never_skipped_where_draws_are_kept(hurdle_strategy, da):
+    """RED: skipping the regressor for units without kept draws must never
+    skip a unit that keeps one. Every unit gets exactly as many regression
+    draws as the combination's own round(p * n) keeps, including
+    probabilities just around the half-draw ties, where a filter that
+    rounds differently from the combination would drop or add a draw."""
+    model = fit_model('dist_hurdle', da, hurdle_strategy=hurdle_strategy)
+    n_units, n_draws = da.sizes['country_id'], model._pred_samples
+    ties = (np.arange(n_draws) + 0.5) / n_draws
+    around_ties = np.concatenate([np.nextafter(ties, 0), ties, np.nextafter(ties, 1)])
+    random = np.random.default_rng(0).uniform(size=n_units - len(around_ties) - 2)
+    probabilities = np.concatenate([[0.0, 1.0], around_ties, random])
+    model._models_by_target[TARGET][STEPS[0]] = (
+        FixedProbabilityClassifier(probabilities),
+        FixedDistributionalRegressor(7.0),
+    )
+
+    draws = predict_first_step(model, da).values[0]
+
+    kept = np.array([round(p * n_draws) for p in probabilities])
+    np.testing.assert_array_equal((draws == 7).sum(axis=1), kept)
+    np.testing.assert_array_equal((draws == 0).sum(axis=1), n_draws - kept)
 
 
 @pytest.mark.parametrize('variant', VARIANT_CLASSES)

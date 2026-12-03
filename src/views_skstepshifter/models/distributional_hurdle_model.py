@@ -54,6 +54,10 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
     ) -> xr.DataArray:
         """Predict one forecast step by combining classifier probabilities with regression draws.
 
+        For efficiency, the regressor only predicts the units that keep at least one regression 
+        draw in the combination based on the classification probabilities instead of replacing
+        with zeroes afterwards.
+        
         Args:
             step (int): Forecast step; the prediction lands at
                 ``feature_month + step``.
@@ -81,6 +85,32 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
                 f"Classifier predictions for target '{target}' at step {step} "
                 f'contain NaN or infinity.'
             )
+        # The hurdle combination keeps round(p * n_draws) regression draws per unit, so only units
+        # where that count is above 0 need the regressor; np.rint rounds halves to even like round.
+        needs_regression = np.rint(preds_clf * self._pred_samples) > 0
+        n_needed = int(needs_regression.sum())
+        if n_needed == 0:
+            raise ValueError("Classifier exclusively returns near-zero probabilities, something is almost certainly wrong...)")
+
+        # Units without any kept draw get placeholder draws with zeroes
+        preds_reg = np.zeros((len(X), self._pred_samples))
+        preds_reg_nonzero = np.asarray(
+            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](
+                reg, X.values[needs_regression], self._pred_samples
+            )
+        )
+        if preds_reg_nonzero.shape != (n_needed, self._pred_samples):
+            raise ValueError(
+                f'Distributional regressor for step {step} returned '
+                f'draws with shape {preds_reg_nonzero.shape}; expected '
+                f'{(n_needed, self._pred_samples)}.'
+            )
+        preds_reg_nonzero = self._inverse_target_transform(preds_reg_nonzero)
+        preds_reg_nonzero = self._enforce_count_format(preds_reg_nonzero, target=target, step=step)
+        # Hurdle convention: Hurdle regression stage always predicts positive counts,
+        # zeros are merged in through the classifier in hurdle combination
+        preds_reg[needs_regression] = np.maximum(preds_reg_nonzero, 1)
+
         preds_clf = xr.DataArray(
             data=preds_clf[np.newaxis, :],
             dims=[self._time, self._level],
@@ -90,21 +120,6 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             },
             name=f'pred_{target}',
         )
-
-        preds_reg = np.asarray(
-            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](reg, X.values, self._pred_samples)
-        )
-        if preds_reg.shape != (len(X), self._pred_samples):
-            raise ValueError(
-                f'Distributional regressor for step {step} returned '
-                f'draws with shape {preds_reg.shape}; expected '
-                f'{(len(X), self._pred_samples)}.'
-            )
-        preds_reg = self._inverse_target_transform(preds_reg)
-        preds_reg = self._enforce_count_format(preds_reg, target=target, step=step)
-        # Hurdle convention: Hurdle regression stage always predicts positive counts,
-        # zeros are merged in through the classifier in hurdle combination
-        preds_reg = np.maximum(preds_reg, 1)
 
         preds_reg = xr.DataArray(
             data=preds_reg[np.newaxis, :, :],
@@ -148,14 +163,21 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
         Returns:
             xr.DataArray: The combined integer draws, dims (month, unit,
             draws).
+
+        Raises:
+            ValueError: If a unit that keeps draws has a regression draw below
+                1, such as the zero placeholder of a unit the regressor skipped.
         """
+        kept = np.rint(pred_binary.values * pred_positive.sizes['draws']) > 0
+        if (pred_positive.values[kept] < 1).any():
+            raise ValueError('A unit that keeps regression draws has draws below 1; was its regression skipped?')
         strategy = self._hurdle_strategy
         rng = self.rng
 
         def hurdle_draws(p: float, draws: np.ndarray) -> np.ndarray:
             """Apply the hurdle strategy to one unit's draws."""
-            p = float(np.clip(p, 0.0, 1.0))
             sample_size = len(draws)
+            # n_non_zero has a corresponding probability filter in _predict_step above
             n_non_zero = round(p * sample_size)
             if strategy == 'quantiles':
                 levels = (np.arange(n_non_zero) + 0.5) / n_non_zero
