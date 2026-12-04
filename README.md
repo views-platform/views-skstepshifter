@@ -45,24 +45,26 @@ SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles.
 
 ## ✨ Features
 
-### Modelling Architecture
-
 SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
 
 - **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target is above zero, and a regressor estimates the level given that it is. This suits the zero-inflated count targets in conflict forecasting.
 - **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only uses natively distributional models, which estimate row-wise distributions tailored to each individual prediction.
 
-The estimators behind them are interchangeable, with the following estimators currently supported:
+For details on how to configure a model and which options are available, see the [Usage](#usage) section below.
+
+### Estimators
+
+The underlying estimators in this package are interchangeable, depending on the task, with the following currently supported:
 
 - **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`
 - **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output), `TabPFNQuantileRegressor` (TabPFN's regressor, sampled the same way)
 - **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`, `TabPFNClassifier`
 
-For more information on each estimator, see the [estimator overview](docs/estimators.md).
+For a brief overview of each estimator, links to the respective API docs, and references, see the [estimator overview](docs/estimators.md).
 
 The package also includes a **dummy version** for each algorithm category — feature-blind estimators that create simple predictions from the training data alone (the historical base rate, the historical distribution of values): `DummyRegressor`, `DummyDistributionalRegressor`, `DummyClassifier`. Their main purpose is fast end-to-end runs for debugging and development.
 
-# Spatio-Temporal Relationships
+### Spatio-Temporal Relationships
 
 Conflict patterns exhibit strong autocorrelation across space and time. Since the stepshifter logic does not natively account for distance in space and time across spatio-temporal units, accounting for these effects requires targeted feature engineering. While the package does not address this issue extensively, it includes utility functions and an option to create a basic set of features derived from fatality counts aimed at representing these relationships.
 
@@ -78,8 +80,8 @@ pip install "views-skstepshifter @ git+https://github.com/views-platform/views-s
 ```
 
 Algorithm-specific constraints
-- The distributional random forest backend additionally needs R with the `drf` package.
-- The TabPFN weights are licensed for non-commercial use only, and the first download needs a Prior Labs account (see the [estimator overview](docs/estimators.md#tabpfn)). The extra conflicts with views-pipeline-core's `python-dotenv<0.19` pin (through `ingester3`); uv installs resolve it with this package's `override-dependencies`, pip installs need `python-dotenv>=1.2.2` installed over the pin.
+- The distributional random forest backend additionally needs R with the `drf` package. To keep this an optional requirement, DRF tests are opt-in (`pytest -m drf`).
+- The TabPFN weights are licensed for non-commercial use only, and the download requires authentication via a Prior Labs account (see the [estimator overview](docs/estimators.md#tabpfn)). The package conflicts with views-pipeline-core's `python-dotenv<0.19` pin (through `ingester3`); uv installs resolve it with this package's `override-dependencies`, pip installs need `python-dotenv>=1.2.2` installed over the pin.
 
 The tabular foundation models' weights are pulled from HuggingFace automatically at first use.
 ---
@@ -115,7 +117,7 @@ Which `algorithm` values route where:
 | `rng_seed` | Shared random seed across all random components. | integer ≥ 0 |
 | `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
 | `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes) or `"quantiles"` (the same number of draws, taken at evenly spaced quantile levels of the sorted regression draws instead of at random); distributional hurdle only |
-| `pred_samples` | Number of draws from the predictive distribution included per prediction. | integer ≥ 1; distributional variants only |
+| `pred_samples` | Number of draws from the predictive distribution included per prediction. For hurdle models, this is also the number of non-zero draws from the regressor from which the subset included in the final prediction is drawn. | integer ≥ 1; distributional variants only |
 | `draw_order` | Output consistency toggle across distributional algorithms - sorted vs. randomized draws. | str - `"sorted"` (each cell's draws ascending, zeros first) or `"randomized"` (shuffled per cell); distributional variants only |
 | `target_transform` | Transform applied to the training labels, inverted on every prediction before the output check. Labels only; features stay raw. | str - `"identity"` or `"log1p"` |
 | `train_months` | How many of the last training months provide labels, the same months for every step. May break at very low values due to a minimum training data gate (1,000 rows; 100 positives) in the data selection logic. | `"all"`, or an integer ≥ 1 |
@@ -206,7 +208,7 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 
 ## 🏗 Architecture
 
-**Manager.** `SkStepshifterManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, loading and standardizing input data depending on the input format, selecting prediction origins for the run, saving and loading model artifacts, and converting model outputs into PredictionFrames.
+**Manager.** `SkStepshifterManager`, adapted from the views-stepshifter package and inheriting from core is the package orchestrator. Package-specific roles are selecting the right model class from the config's `algorithm`, resolving hyperparameter sweep values, loading and standardizing input data depending on the input format including creating the optional extended conflict features, selecting prediction origins for the run, saving and loading model artifacts, and converting model outputs into PredictionFrames.
 
 **Models.** A base class controls the basic workflow and signatures for all variants — algorithm selection and the fit/predict logic. A model predicts all steps from one forecast origin given by the manager. The other variants extend it:
 
@@ -215,13 +217,13 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 - `SkStepshifterHurdleModel` — adds the classifier and the combined two-stage fit/predict.
 - `SkDistributionalHurdleModel` — adds the sample-based hurdle combination, drawing on both of the above.
 
-Models rely on xarray DataArrays for data selection to ensure better auditability; they do not handle files or views-frames formats.
+Models internally rely on xarray DataArrays for data selection to ensure better auditability.
 
 **Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, pred_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
 
-**Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats and the imputation of feature gaps.
+**Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats, the dummy algorithms, and the extended conflict feature generation.
 
-The conventions the package commits to (integer outputs, hurdle split, seeding, how draws may be used, how input data is prepared) and its known limitations are collected in [conventions and limitations](docs/conventions_limitations.md).
+Decisions and conventions in this package (e.g. integer outputs, hurdle split, seeding, ...) and their implications are collected in the [conventions](docs/conventions.md) doc.
 
 ---
 
@@ -231,7 +233,7 @@ The conventions the package commits to (integer outputs, hurdle split, seeding, 
 views-skstepshifter/
 ├── README.md               # this file
 ├── LICENSE                 # MIT
-├── docs/                   # estimator catalog, conventions and limitations
+├── docs/                   # estimator overview, conventions and limitations
 ├── pyproject.toml          # project metadata (PEP 621), built with uv_build
 ├── tests/                  # contract suite
 └── src/views_skstepshifter/
