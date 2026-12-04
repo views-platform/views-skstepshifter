@@ -90,10 +90,13 @@ def xarray_to_prediction_frame(
     )
 
 
-def dataframe_to_feature_frame(df: pd.DataFrame, level: str) -> FeatureFrame:
+def dataframe_to_feature_frame(df: pd.DataFrame, level: str, train_end: int) -> FeatureFrame:
     """Convert a DataFrame input to a FeatureFrame on the complete (time, unit) grid.
 
-    Only units present in the panel's last month are modelled. Months in
+    Only units present in the last training month, the first forecast
+    origin, are modelled (core ADR-064). A unit that disappears after it
+    stays in the frame, so predictions from later origins fail on its
+    missing values. Months in
     which such a unit does not appear in the input, such as those before a
     country existed, are added as missing values, so the frame is a
     complete grid like a datafactory FeatureFrame. Missing values are not
@@ -103,6 +106,7 @@ def dataframe_to_feature_frame(df: pd.DataFrame, level: str) -> FeatureFrame:
         df (pd.DataFrame): Panel indexed by (time, unit), with features and
             targets as columns.
         level (str): Platform level key, e.g. ``"cm"``.
+        train_end (int): Last month of the training window.
 
     Returns:
         FeatureFrame: The panel as a time-major frame.
@@ -114,8 +118,7 @@ def dataframe_to_feature_frame(df: pd.DataFrame, level: str) -> FeatureFrame:
     time, unit = df.index.names[0], df.index.names[1]
 
     df = df.sort_index()
-    last_month_id = df.index.get_level_values(time).max()
-    existing_country_ids = df.loc[last_month_id].index.unique()
+    existing_country_ids = df.loc[train_end].index.unique()
     df = df.loc[df.index.get_level_values(unit).isin(existing_country_ids)]
 
     # full combination of time and unit filled with NAs

@@ -122,7 +122,7 @@ def small_panel():
 
 
 def converted_small_panel(df=None):
-    ff = dataframe_to_feature_frame(small_panel() if df is None else df, level='cm')
+    ff = dataframe_to_feature_frame(small_panel() if df is None else df, level='cm', train_end=2)
     return feature_frame_to_xarray(ff)
 
 
@@ -140,11 +140,17 @@ def test_months_before_a_unit_appears_are_added_as_missing():
     assert np.isnan(da.sel(month_id=2, country_id=10, feature='feat').item())
 
 
-def test_only_last_month_units_are_kept():
-    """GREEN: a unit absent from the panel's last month is dropped."""
-    df = small_panel().drop(index=(4, 20))
-    da = converted_small_panel(df)
-    assert da['country_id'].values.tolist() == [10]
+def test_only_units_of_the_last_training_month_are_kept():
+    """GREEN: the unit set is that of the last training month, the first
+    forecast origin (core ADR-064): a unit that first appears later is
+    dropped, and one that disappears later is kept with its later months
+    missing."""
+    appears_later = small_panel().drop(index=(2, 20))
+    assert converted_small_panel(appears_later)['country_id'].values.tolist() == [10]
+    disappears_later = small_panel().drop(index=(4, 20))
+    da = converted_small_panel(disappears_later)
+    assert da['country_id'].values.tolist() == [10, 20]
+    assert np.isnan(da.sel(month_id=4, country_id=20).values).all()
 
 
 def test_row_order_of_the_input_does_not_matter():
