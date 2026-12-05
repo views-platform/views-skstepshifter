@@ -55,24 +55,26 @@ def test_ngb_predict_returns_unrounded_draw_matrix():
     assert not np.array_equal(draws, np.rint(draws))
 
 
-def test_ngb_draws_are_seeded_by_random_state():
-    """GREEN: NGBoost's predictive draws are seeded from the estimator's
-    own ``random_state`` (the pin the models set from ``rng_seed``),
-    never numpy's global state — same seed, identical draws whatever
-    the global state; different seed, different draws."""
+@pytest.mark.parametrize('dist', ['LogNormal', 'Normal', 'Exponential'])
+def test_ngb_draws_are_the_predicted_distributions_quantiles(dist):
+    """GREEN: for every distribution family the wrapper offers, NGBoost's
+    draws are its predicted distribution's quantiles at the bin
+    midpoints, one row per data point, ascending within the row, and
+    unaffected by numpy's global random state."""
     from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
     from views_skstepshifter.distributional.wrappers import ngb_predict
 
     X, y = panel_xy()
+    ngb = NGBRegressorWrapper(n_estimators=5, verbose=False, random_state=42, dist=dist).fit(X, y)
+    np.random.seed(0)
+    draws = ngb_predict(ngb, X, sample_size=8)
+    np.random.seed(99)
+    assert np.array_equal(draws, ngb_predict(ngb, X, sample_size=8))
 
-    def draws(seed, global_seed):
-        ngb = NGBRegressorWrapper(n_estimators=5, verbose=False, random_state=seed)
-        ngb.fit(X, y)
-        np.random.seed(global_seed)
-        return ngb_predict(ngb, X, sample_size=50)
-
-    assert np.array_equal(draws(42, global_seed=0), draws(42, global_seed=99))
-    assert not np.array_equal(draws(42, global_seed=0), draws(7, global_seed=0))
+    levels = (np.arange(8) + 0.5) / 8
+    dist_of_row = ngb.estimator_.pred_dist(X[:1])
+    np.testing.assert_allclose(draws[0], dist_of_row.ppf(levels).ravel())
+    assert np.all(np.diff(draws, axis=1) > 0)
 
 
 def test_tabicl_predict_returns_draw_matrix():
@@ -99,6 +101,21 @@ class RecordingQuantileModel:
         return np.full((len(X), len(self.levels)), 0.4)
 
 
+class RecordingNGBModel(RecordingQuantileModel):
+    """Stand-in for the NGBoost wrapper, which returns quantiles from ``predict_quantiles``."""
+
+    def predict_quantiles(self, X, quantiles=None):
+        return self.predict(X, quantiles=quantiles)
+
+
+class RecordingDRFModel(RecordingQuantileModel):
+    """Stand-in for the DRF wrapper, which returns (row, target, level) quantiles."""
+
+    def predict(self, X, functional=None, quantiles=None, **_):
+        assert functional == 'quantile'
+        return super().predict(X, quantiles=quantiles)[:, None, :]
+
+
 class RecordingPerLevelQuantileModel(RecordingQuantileModel):
     """Stand-in for TabPFN, which returns one array per quantile level."""
 
@@ -109,6 +126,8 @@ class RecordingPerLevelQuantileModel(RecordingQuantileModel):
 
 QUANTILE_WRAPPERS = [
     ('qrf_predict', RecordingQuantileModel),
+    ('ngb_predict', RecordingNGBModel),
+    ('drf_predict', RecordingDRFModel),
     ('tabicl_predict', RecordingQuantileModel),
     ('tabpfn_predict', RecordingPerLevelQuantileModel),
 ]
@@ -204,30 +223,29 @@ def test_tabpfn_zero_inflated_preset_draws_exact_zeros():
 @pytest.mark.drf
 def test_drf_predict_returns_draw_matrix():
     """GREEN (opt-in, `-m drf`): the DRF wrapper returns
-    (len(X), sample_size) samples from the fitted forest weights.
+    (len(X), sample_size) quantiles of the fitted forest's weighted targets.
 
-    Opt-in because the in-process R substrate can hard-crash the
-    interpreter (an R floating-point exception inside drf's fit takes
-    down the whole pytest process) — the default suite must never run
-    it."""
+    Opt-in like every DRF test: it needs R with the drf package, and
+    importing the DRF module installs drf from CRAN if it is missing — a
+    network side effect the default suite must never reach."""
     pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
 
     from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
     from views_skstepshifter.distributional.wrappers import drf_predict
 
     X, y = panel_xy()
-    drf = DistributionalRandomForestRegressor(num_trees=10, random_state=42)
+    drf = DistributionalRandomForestRegressor(num_trees=30, random_state=42)
     drf.fit(X, y)
     draws = drf_predict(drf, X, sample_size=5)
     assert draws.shape == (len(X), 5)
 
 
 @pytest.mark.drf
-def test_drf_draws_are_seeded_by_random_state():
-    """GREEN (opt-in, `-m drf`): DRF's weighted resampling is seeded from
-    the estimator's own ``random_state`` — repeated draws from one fitted
-    forest are identical; a different seed gives different draws (no
-    hard-coded internal seed)."""
+def test_drf_draws_are_reproducible_from_random_state():
+    """GREEN (opt-in, `-m drf`): DRF's draws come from the estimator's own
+    ``random_state`` — repeated draws from one fitted forest are
+    identical; a different seed gives different draws (no hard-coded
+    internal seed)."""
     pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
 
     from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
@@ -236,10 +254,70 @@ def test_drf_draws_are_seeded_by_random_state():
     X, y = panel_xy()
 
     def fitted(seed):
-        return DistributionalRandomForestRegressor(num_trees=10, random_state=seed).fit(X, y)
+        return DistributionalRandomForestRegressor(num_trees=30, random_state=seed).fit(X, y)
 
     drf = fitted(42)
     assert np.array_equal(drf_predict(drf, X, sample_size=20), drf_predict(drf, X, sample_size=20))
     assert not np.array_equal(
         drf_predict(drf, X, sample_size=20), drf_predict(fitted(7), X, sample_size=20)
     )
+
+
+@pytest.mark.drf
+def test_drf_fits_with_the_same_seed_are_identical_above_5000_rows():
+    """RED (opt-in, `-m drf`): above 5,000 training rows, drf's default
+    bandwidth comes from a subsample drawn with R's own generator, which
+    drf's seed does not reach. Two fits with the same ``random_state``
+    must still give identical forest weights."""
+    pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
+
+    from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(6000, 3))
+    y = np.exp(X[:, 0] + rng.normal(size=6000))
+
+    def weights():
+        drf = DistributionalRandomForestRegressor(num_trees=30, random_state=42).fit(X, y)
+        return drf.predict(X[:20], functional='weights')
+
+    assert np.array_equal(weights(), weights())
+
+
+@pytest.mark.drf
+@pytest.mark.parametrize(
+    ('values', 'weights', 'levels', 'expected'),
+    [
+        ([0, 0, 0, 1, 1, 2, 5, 7, 17, 20], None, [0.25, 1 / 3, 0.6, 0.8, 0.95], [0, 1, 2, 7, 20]),
+        ([1, 9, 10], [0.5, 0, 0.5], [0.4, 0.5, 0.6], [1, 1, 10]),
+        ([0, 5, 5], [0.2, 0.1, 0.7], [0.2, 0.25], [0, 5]),
+        ([0, 5, 5], [0.2, 0.7, 0.1], [0.2, 0.25], [0, 5]),
+        ([9, 1, 10], [0, 0.5, 0.5], [0.0], [1]),
+    ],
+)
+def test_weighted_quantile_is_the_weighted_distributions_quantile_function(values, weights, levels, expected):
+    """BEIGE (opt-in, `-m drf`): the weighted quantile is the smallest value
+    whose cumulative weight reaches the level — equal weights match numpy's
+    ``inverted_cdf``, a zero-weight value never appears or shifts the
+    result, even at level 0, and the order of tied values does not matter."""
+    pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
+
+    from views_skstepshifter.distributional.drf import w_quantile
+
+    np.testing.assert_array_equal(w_quantile(values, levels, sample_weight=weights), expected)
+    if weights is None:
+        np.testing.assert_array_equal(expected, np.quantile(values, levels, method='inverted_cdf'))
+
+
+@pytest.mark.drf
+def test_drf_refuses_fewer_than_30_trees():
+    """RED (opt-in, `-m drf`): below 30 trees, drf's default ci.group.size is
+    0 and R crashes the whole process; the wrapper refuses before reaching
+    R, naming the limit."""
+    pytest.importorskip('rpy2', reason='rpy2 unavailable — DRF tests skipped')
+
+    from views_skstepshifter.distributional.drf import DistributionalRandomForestRegressor
+
+    X, y = panel_xy()
+    with pytest.raises(ValueError, match='at least 30'):
+        DistributionalRandomForestRegressor(num_trees=29, random_state=42).fit(X, y)

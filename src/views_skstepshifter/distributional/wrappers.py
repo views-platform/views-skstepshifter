@@ -59,21 +59,22 @@ def qrf_predict(qrf: RandomForestQuantileRegressor, X, sample_size: int) -> np.n
 def drf_predict(drf: DistributionalRandomForestRegressor, X, sample_size: int) -> np.ndarray:
     """Return distributional random forest predictions in the standard draw format.
 
-    The draws are training targets sampled according to the forest's
-    weights for each row.
+    The draws are the quantiles, at evenly spaced levels, of the training
+    targets weighted by the forest for each row.
     """
-    y_hat = drf.predict(X, functional='sample', n_samples=sample_size)
-    y_hat = y_hat.squeeze()  # type: ignore
-    return y_hat
+    quantiles = quantile_midpoints(sample_size)
+    y_hat = drf.predict(X, functional='quantile', quantiles=quantiles)
+    return y_hat[:, 0, :]  # (row, target, level), with the single target of a stepshifter model
 
 
 def ngb_predict(ngb: NGBRegressorWrapper, X, sample_size: int) -> np.ndarray:
     """Return NGBoost predictions in the standard draw format.
 
-    The draws are samples from the distribution NGBoost predicts for each
-    row.
+    The draws are the quantiles, at evenly spaced levels, of the
+    distribution NGBoost predicts for each row.
     """
-    y_hat = ngb.predict(X, sample_size=sample_size)
+    quantiles = quantile_midpoints(sample_size)
+    y_hat = ngb.predict_quantiles(X, quantiles=quantiles)
     return y_hat
 
 

@@ -28,7 +28,7 @@ class NGBRegressorWrapper(BaseEstimator):
 
     Methods:
         fit: Fit the NGBoost model.
-        predict: Sample from the predicted distribution of each row.
+        predict: Return quantiles of the predicted distribution of each row.
     """
 
     def __init__(
@@ -111,24 +111,21 @@ class NGBRegressorWrapper(BaseEstimator):
         self.is_fitted_ = True
         return self
 
-    def predict(self, X, sample_size: int = 1000) -> np.ndarray:
-        """Sample from the predicted distribution of each row.
-
-        Each call creates a new generator from ``random_state``, so the
-        same seed reproduces the same draws.
+    def predict_quantiles(self, X, quantiles) -> np.ndarray:
+        """Predict the distribution of each row and return requested quantiles from it.
 
         Args:
             X (array-like): Rows to predict.
-            sample_size (int): Number of draws per row.
+            quantiles (array-like): Quantile levels strictly between 0 and 1.
 
         Returns:
-            np.ndarray: Draws of shape ``(len(X), sample_size)``.
+            np.ndarray: Quantiles of shape ``(len(X), len(quantiles))``.
         """
         check_is_fitted(self, 'is_fitted_')
-        rng = np.random.default_rng(self.random_state)
         y_dist = self.estimator_.pred_dist(X)
-        # the ngboost distribution delegates rvs to its frozen scipy distribution,
-        # whose parameters are per-row arrays: size (sample_size, n_rows) broadcasts
-        # one independent column of draws per row.
-        y_hat = y_dist.rvs(size=(sample_size, len(X)), random_state=rng).T
+        levels = np.asarray(quantiles, dtype=float)
+        # the ngboost distribution delegates ppf to its frozen scipy distribution,
+        # whose parameters are per-row arrays: levels as a column broadcast to one
+        # row of quantiles per level.
+        y_hat = y_dist.ppf(levels[:, None]).T
         return y_hat

@@ -60,38 +60,46 @@ def w_quantile(
     values: np.ndarray,
     quantiles: np.ndarray,
     sample_weight: np.ndarray | None = None,
-    values_sorted: bool = False,
 ) -> np.ndarray:
-    """Compute weighted quantiles of a set of values.
+    """Compute quantiles of a weighted set of values.
 
-    Interpolates between values in the same way as ``numpy.percentile``.
-
+    Each quantile is the smallest value whose cumulative weight reaches the
+    level: the quantile function of the weighted distribution, as the DRF
+    and QRF papers define it. It does not interpolate, so it only returns
+    values with positive weight, and neither zero-weight values nor the
+    order of tied values affect it.
 
     Args:
         values (np.ndarray): Data values.
         quantiles (np.ndarray): Quantile levels in [0, 1].
-        sample_weight (np.ndarray | None): Weight per value; equal weights when
-            omitted.
-        values_sorted (bool): Whether ``values`` is already sorted.
+        sample_weight (np.ndarray | None): Non-negative weight per value;
+            equal weights when omitted.
 
     Returns:
         np.ndarray: The value at each requested quantile level.
+
+    Raises:
+        ValueError: If a level is outside [0, 1] or no value has a positive
+            weight.
     """
     values = np.array(values)
-    quantiles = np.array(quantiles)
+    levels = np.array(quantiles)
     if sample_weight is None:
-        sample_weight = np.ones(len(values))
-    sample_weight = np.array(sample_weight)
-    assert np.all(quantiles >= 0) and np.all(quantiles <= 1), 'quantiles should be in [0, 1]'
+        weights = np.ones(len(values)) 
+    else:
+        weights = np.array(sample_weight)
+    assert np.all(levels >= 0) and np.all(levels <= 1), 'quantiles should be in [0, 1]'
 
-    if not values_sorted:
-        sorter = np.argsort(values)
-        values = values[sorter]
-        sample_weight = sample_weight[sorter]
+    positive = weights > 0
+    if not positive.any():
+        raise ValueError('at least one value needs a positive weight')
+    values, weights = values[positive], weights[positive]
 
-    weighted_quantiles = np.cumsum(sample_weight) - 0.5 * sample_weight
-    weighted_quantiles /= np.sum(sample_weight)
-    return np.interp(quantiles, weighted_quantiles, values)
+    sorter = np.argsort(values, kind='stable')
+    cumulative = np.cumsum(weights[sorter]) / weights.sum()
+    positions = np.searchsorted(cumulative, levels, side='left')
+    # rounding can leave the last cumulative weight just below 1
+    return values[sorter][np.minimum(positions, len(values) - 1)]
 
 
 class DistributionalRandomForestRegressor(BaseEstimator):
@@ -103,7 +111,8 @@ class DistributionalRandomForestRegressor(BaseEstimator):
     sample. The parameters match the arguments of the R function, which
     are described in the R documentation
     (https://cran.r-project.org/web/packages/drf/drf.pdf).
-    ``random_state`` is passed to R as ``seed`` and also seeds sampling.
+    ``random_state`` is passed to R as ``seed``, seeds R's own generator
+    before the fit, and seeds sampling.
 
     Methods:
         fit: Fit the distributional random forest.
@@ -142,6 +151,12 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         # this is called "seed" in the R function and replaced during fit
         random_state=None,
     ):
+        if num_trees < 30:
+            raise ValueError(
+                'num_trees must be at least 30 for the estimator to be able to run fit. '
+                'with fewer trees, drf\'s default ci.group.size (num_trees / 30) '
+                'is 0 and R crashes the process.'
+            )
         self.num_trees = num_trees
         self.splitting_rule = splitting_rule
         self.num_features = num_features
@@ -207,6 +222,10 @@ class DistributionalRandomForestRegressor(BaseEstimator):
         # element on every call — massively expensive. Keeping the object a
         # thin R-side reference makes the pass-through conversion-free.
         with ro.default_converter.context():
+            # drf's seed only reaches the forest itself. Above 5,000 rows, the default bandwidth
+            # (median heuristic) comes from a subsample drawn with R's own generator, seeded here.
+            if self.random_state is not None:
+                ro.r['set.seed'](int(self.random_state))
             self.r_fit_object = drf_r_package.drf(X_r, y_r, **params_r)
         self.is_fitted_ = True
         return self
