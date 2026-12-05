@@ -52,14 +52,14 @@ TEST = [21, 40]
 STEPS = [1, 3]
 TARGET = 'y'
 N_UNITS = 600
-LATE_UNIT = 99
-LATE_UNIT_FIRST_MONTH = 25
+ENDING_UNIT = 99
+ENDING_UNIT_LAST_MONTH = 24
 
 
 def make_panel(
     *,
     n_units: int = N_UNITS,
-    late_unit: bool = False,
+    ending_unit: bool = False,
     feature_nan: bool = True,
     seed: int = 5,
 ) -> pd.DataFrame:
@@ -70,9 +70,9 @@ def make_panel(
     target tied to ``feat1``. The knobs make individual boundary and
     model intents observable:
 
-    - ``late_unit``: unit 99 first appears in month 25, so it has no
-      training rows and missing features at the earlier forecast
-      origins;
+    - ``ending_unit``: unit 99 last appears in month 24, so it is kept
+      as a unit of the first forecast origin but has missing values at
+      later origins;
     - ``feature_nan``: five NaN feature cells, filled by the imputer.
     """
     months = np.arange(1, 41)
@@ -86,22 +86,22 @@ def make_panel(
     df[TARGET] = np.where(df['feat1'] > 0.3, rng.integers(1, 8, len(index)), 0).astype(float)
     if feature_nan:
         df.iloc[:5, df.columns.get_loc('feat2')] = np.nan
-    if late_unit:
-        late_months = np.arange(LATE_UNIT_FIRST_MONTH, 41)
-        late = pd.DataFrame(
+    if ending_unit:
+        ending_months = np.arange(1, ENDING_UNIT_LAST_MONTH + 1)
+        ending = pd.DataFrame(
             {'feat1': 0.5, 'feat2': 0.5, TARGET: 1.0},
             index=pd.MultiIndex.from_product(
-                [late_months, [LATE_UNIT]], names=['month_id', 'country_id']
+                [ending_months, [ENDING_UNIT]], names=['month_id', 'country_id']
             ),
         )
-        df = pd.concat([df, late]).sort_index()
+        df = pd.concat([df, ending]).sort_index()
     return df
 
 
 def to_da(panel: pd.DataFrame, targets: list[str] | None = None) -> xr.DataArray:
     """Convert a panel into the model input through the real boundary steps,
     in the order the manager applies them."""
-    ff = dataframe_to_feature_frame(panel, level='cm')
+    ff = dataframe_to_feature_frame(panel, level='cm', train_end=TRAIN[1])
     da = feature_frame_to_xarray(ff)
     return impute_training_data(da, targets=targets or [TARGET], train_end=TRAIN[1])
 

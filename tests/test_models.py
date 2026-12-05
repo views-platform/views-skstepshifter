@@ -24,7 +24,8 @@ from sklearn.exceptions import NotFittedError
 from views_skstepshifter.models.stepshifter_model import SkStepshifterModel
 
 from .conftest import (
-    LATE_UNIT,
+    ENDING_UNIT,
+    ENDING_UNIT_LAST_MONTH,
     N_UNITS,
     STEPS,
     TARGET,
@@ -526,14 +527,15 @@ def test_pickle_roundtrip_reproduces_first_forecast(da):
 
 
 def test_missing_features_at_an_origin_fail_loudly():
-    """RED: a unit with missing features at a forecast origin, here because
-    it does not exist yet, means the data preparation left a gap — predict
+    """RED: a unit with missing values at a forecast origin, here because
+    it no longer exists, means the data preparation left a gap — predict
     fails and names the unit instead of dropping it or handing NaN to the
     estimator (some estimators would silently predict from it)."""
-    da = to_da(make_panel(late_unit=True))
+    da = to_da(make_panel(ending_unit=True))
     model = fit_model('point_single', da)
-    with pytest.raises(ValueError, match=rf'Origin {TRAIN[1]}: 1 units .*\[{LATE_UNIT}\]'):
-        model.predict(da, TRAIN[1])
+    origin = ENDING_UNIT_LAST_MONTH + 1
+    with pytest.raises(ValueError, match=rf'Origin {origin}: 1 units .*\[{ENDING_UNIT}\]'):
+        model.predict(da, origin)
 
 
 def test_multi_target_outputs_carry_every_target():
