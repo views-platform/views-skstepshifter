@@ -228,7 +228,7 @@ def _fail(message: str) -> None:
     raise ConfigContractError(f'{_VIOLATION} {message}')
 
 
-def validate_config(config: Mapping[str, Any]) -> None:
+def validate_config(config: Mapping[str, Any]) -> dict[str, Any]:
     """Validate the package-specific part of a merged model config.
 
     The schema is selected by ``algorithm``, the same value the manager
@@ -240,6 +240,11 @@ def validate_config(config: Mapping[str, Any]) -> None:
 
     Args:
         config (Mapping[str, Any]): The merged model config.
+
+    Returns:
+        dict[str, Any]: The validated values of the keys the package owns,
+        which the manager stores with a trained model and compares when the
+        model is loaded.
 
     Raises:
         ConfigContractError: If the config violates the contract, with
@@ -260,17 +265,21 @@ def validate_config(config: Mapping[str, Any]) -> None:
             f'{sorted(DISTRIBUTIONAL_REGRESSORS | POINT_REGRESSORS | {_DISTRIBUTIONAL_HURDLE_ALGORITHM, _POINT_HURDLE_ALGORITHM})}.'
         )
 
-    _validate_schema(schema, config)
+    return _validate_schema(schema, config)
 
 
-def _validate_schema(schema: type[BaseModel], config: Mapping[str, Any]) -> None:
-    """Validate the keys of a config that a schema defines, and fail with every failing field listed."""
+def _validate_schema(schema: type[BaseModel], config: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the keys of a config that a schema defines and return their validated values.
+
+    Fails with every failing field listed.
+    """
     payload = {key: config[key] for key in schema.model_fields if key in config}
     try:
-        schema.model_validate(payload)
+        validated = schema.model_validate(payload)
     except ValidationError as error:
         details = '; '.join(
             f'{".".join(str(loc) for loc in issue["loc"]) or "<root>"}: {issue["msg"]}'
             for issue in error.errors()
         )
         _fail(f'invalid {schema.__name__} — {details}')
+    return validated.model_dump()

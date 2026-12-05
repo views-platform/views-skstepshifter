@@ -25,18 +25,19 @@ VALID = {
 def test_valid_configs_pass_with_platform_noise(variant):
     """GREEN: each variant's config validates; platform-mandatory and
     machinery-injected keys in the merged config are ignored, not
-    owned, by this contract."""
-    validate_config(
-        {
-            **VALID[variant],
-            'name': 'm',
-            'level': 'cm',
-            'steps': [1],
-            'sweep': False,
-            'run_type': 'calibration',
-            'creator': 'agent',
-        }
-    )
+    owned, by this contract, and stay out of the validated record the
+    manager stores with a trained model."""
+    noise = {
+        'name': 'm',
+        'level': 'cm',
+        'steps': [1],
+        'sweep': False,
+        'run_type': 'calibration',
+        'creator': 'agent',
+    }
+    record = validate_config({**VALID[variant], **noise})
+    assert not set(record) & set(noise)
+    assert record == validate_config(VALID[variant])
 
 
 @pytest.mark.parametrize(

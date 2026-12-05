@@ -29,6 +29,7 @@ from views_skstepshifter.infrastructure.frames import (
 )
 from views_skstepshifter.infrastructure.validation import (
     DISTRIBUTIONAL_REGRESSORS,
+    ConfigContractError,
     validate_config,
 )
 from views_skstepshifter.models.distributional_hurdle_model import SkDistributionalHurdleModel
@@ -125,6 +126,7 @@ class SkStepshifterManager(ForecastingModelManager):
             ff = dataframe_to_feature_frame(
                 read_dataframe(self._get_cached_data_path()),
                 level=self.configs['level'],
+                train_end=self._data_loader.partition_dict['train'][1],
             )
         elif self._data_format == DATA_FORMAT_FEATURE_FRAME:
             ff = FeatureFrame.load(self._get_cached_frame_path(), mmap=True)
@@ -242,12 +244,17 @@ class SkStepshifterManager(ForecastingModelManager):
 
         return model
 
-    def _save_model(self, model: SkStepshifterModel) -> None:
-        """Save a fitted model as a gzip-compressed pickle for the run type."""
+    def _save_model(self, model: SkStepshifterModel, config_record: dict[str, Any]) -> None:
+        """Save a fitted model with the config it was trained with, as a gzip-compressed pickle for the run type.
+
+        The config is the validated record ``_train_model_artifact`` keeps
+        in ``_config_record``.
+        """
         filename = generate_model_file_name(self.configs['run_type'], file_extension='.pkl')
+        artifact = {'model': model, 'config': config_record}
         try:
             with gzip.open(self._model_path.artifacts / filename, 'wb', compresslevel=2) as f:
-                pickle.dump(model, f)
+                pickle.dump(artifact, f)
             logger.info(
                 f'Model successfully (gzip-compressed) saved to '
                 f'{self._model_path.artifacts / filename}'
@@ -262,7 +269,8 @@ class SkStepshifterManager(ForecastingModelManager):
         The artifact is the one named, or the latest one for the run type
         when no name is given. Its timestamp is recorded in the configs, so
         the predictions carry it in their metadata. Artifacts are
-        gzip-compressed pickles.
+        gzip-compressed pickles. The config the model was trained with must
+        match the current one in every key the package owns.
 
         Args:
             artifact_name (str): Artifact to load; the latest one for the
@@ -275,6 +283,8 @@ class SkStepshifterManager(ForecastingModelManager):
             FileNotFoundError: If the artifact does not exist. Artifacts are
                 read as gzip-compressed pickles; an uncompressed file fails
                 with ``BadGzipFile``.
+            ConfigContractError: If the artifact carries no record of its
+                training config, or that config differs from the current one.
         """
         if artifact_name:
             logger.info(f'Using (non-default) artifact: {artifact_name}')
@@ -296,10 +306,32 @@ class SkStepshifterManager(ForecastingModelManager):
 
         try:
             with gzip.open(path_artifact, 'rb') as f:
-                return pickle.load(f)
+                artifact = pickle.load(f)
         except FileNotFoundError:
             logger.exception(f'Model artifact not found at {path_artifact}')
             raise
+
+        if not isinstance(artifact, dict) or set(artifact) != {'model', 'config'}:
+            raise ConfigContractError(
+                f'Artifact {path_artifact.name} carries no record of the config it was trained with; '
+                'retrain the model.'
+            )
+        trained, current = artifact['config'], validate_config(self.config)
+        differing = [
+            key
+            for key in sorted(trained.keys() | current.keys())
+            if trained.get(key) != current.get(key)
+        ]
+        if differing:
+            details = '; '.join(
+                f'{key}: artifact {trained.get(key)!r}, config {current.get(key)!r}'
+                for key in differing
+            )
+            raise ConfigContractError(
+                f'Artifact {path_artifact.name} was trained with a different config ({details}); '
+                'retrain the model or restore the config.'
+            )
+        return artifact['model']
 
     def _get_forecast_origins(self, eval_type: str = 'standard') -> list[int]:
         """Return the forecast origins of the run.
@@ -326,7 +358,7 @@ class SkStepshifterManager(ForecastingModelManager):
         return [train_end + sequence_number for sequence_number in range(total_sequence_number)]
 
     def _train_model_artifact(self) -> SkStepshifterModel:
-        """Validate the config, train the model, and save it unless a sweep is running.
+        """Validate the config, train the model, and save it with its config unless a sweep is running.
 
         Returns:
             SkStepshifterModel: The fitted model.
@@ -336,7 +368,7 @@ class SkStepshifterManager(ForecastingModelManager):
                 contract.
         """
 
-        validate_config(self.config)
+        config_record = validate_config(self.config)
 
         parameters = self._resolve_parameters()
         skstepshift_model = self._get_model(parameters)
@@ -350,11 +382,7 @@ class SkStepshifterManager(ForecastingModelManager):
         skstepshift_model.fit(da.sel(month_id=slice(None, train_end)))
 
         if not self.configs['sweep']:
-            # TODO: artifacts no longer carry their input data, so they are only
-            # meaningful together with the frame cache. Revisit tying an artifact to
-            # the cache's provenance record, and how that relates to artifact naming
-            # (generate_model_file_name).
-            self._save_model(skstepshift_model)
+            self._save_model(skstepshift_model, config_record)
         return skstepshift_model
 
     def _evaluate_model_artifact(

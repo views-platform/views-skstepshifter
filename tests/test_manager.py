@@ -25,7 +25,7 @@ from views_frames import (
     SpatioTemporalIndex,
 )
 from views_pipeline_core.data.model_path import ModelPathManager
-from views_skstepshifter.infrastructure.validation import ConfigContractError
+from views_skstepshifter.infrastructure.validation import ConfigContractError, validate_config
 from views_skstepshifter.manager.skstep_manager import SkStepshifterManager
 from views_skstepshifter.models.distributional_hurdle_model import (
     SkDistributionalHurdleModel,
@@ -154,8 +154,9 @@ def test_training_validates_the_config_before_loading_data(field, make_manager):
 def test_trained_artifact_loads_back_to_the_same_model(make_manager, panel):
     """GREEN: the training path end-to-end — validation, resolution, fit
     on the cached data and one saved artifact — and the artifact
-    ``_save_model`` writes is the one ``_load_model`` reads: the loaded
-    model forecasts exactly like the trained one."""
+    ``_save_model`` writes is the one ``_load_model`` reads, its recorded
+    training config matching the unchanged current one: the loaded model
+    forecasts exactly like the trained one."""
     manager = make_manager('point_single')
     write_cache(manager, panel)
     model = manager._train_model_artifact()
@@ -238,7 +239,8 @@ def test_feature_frame_input_loads_like_dataframe_input(make_manager, tmp_path):
 @pytest.fixture
 def manager_with_artifact(make_manager, da, panel):
     """A manager with cached input data and a real fitted point model
-    pickled into its artifacts directory."""
+    pickled into its artifacts directory, with the config record
+    ``_save_model`` stores."""
     manager = make_manager('point_single')
     write_cache(manager, panel)
     model = make_model('point_single')
@@ -247,9 +249,32 @@ def manager_with_artifact(make_manager, da, panel):
     # Artifacts are gzip-compressed pickles (see _save_model); the fixture
     # writes the same on-disk format it simulates.
     with gzip.open(artifact, 'wb', compresslevel=2) as f:
-        pickle.dump(model, f)
+        pickle.dump({'model': model, 'config': validate_config(manager.config)}, f)
     manager._model_path.get_latest_model_artifact_path.return_value = artifact
     return manager
+
+
+def test_loading_an_artifact_trained_with_another_config_fails(manager_with_artifact):
+    """RED: a loaded model predicts with the settings it was trained with,
+    not the current config's, so an artifact whose training config differs
+    from the current one in any package key fails, naming the key and both
+    values, instead of silently predicting with the old settings."""
+    manager_with_artifact.configs = {'rng_seed': 7}
+    with pytest.raises(ConfigContractError, match='rng_seed: artifact 42, config 7'):
+        manager_with_artifact._load_model('')
+
+
+def test_loading_an_artifact_without_a_config_record_fails(manager_with_artifact, da):
+    """RED: an artifact written without its training config, such as one
+    saved before the record existed, cannot be checked and fails with a
+    request to retrain."""
+    model = make_model('point_single')
+    model.fit(train_window(da))
+    artifact = manager_with_artifact._model_path.get_latest_model_artifact_path.return_value
+    with gzip.open(artifact, 'wb', compresslevel=2) as f:
+        pickle.dump(model, f)
+    with pytest.raises(ConfigContractError, match='retrain'):
+        manager_with_artifact._load_model('')
 
 
 def test_evaluate_model_artifact_returns_prediction_frames(manager_with_artifact):
