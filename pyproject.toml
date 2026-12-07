@@ -1,6 +1,6 @@
 [project]
 name = "views_skstepshifter"
-version = "0.1.0"
+version = "1.0.0"
 description = "Sk-Style Stepwise Forecasting with Uncertainty."
 license = "MIT"
 license-files = ["LICENSE"]
