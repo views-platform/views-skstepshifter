@@ -184,7 +184,7 @@ def test_train_months_longer_than_the_data_fails_loudly():
 def test_predict_covers_every_step_from_the_origin(variant, da):
     """GREEN: predicting from an origin returns one DataArray per target,
     with months ``origin + step`` on the time axis and dims (month, unit),
-    plus ``pred_samples`` draws for the distributional variants. Any
+    plus ``n_posterior_samples`` draws for the distributional variants. Any
     origin within the input works, not only the end of the training
     window."""
     model = fit_model(variant, da)
@@ -196,7 +196,7 @@ def test_predict_covers_every_step_from_the_origin(variant, da):
         assert forecast.dims == expected_dims
         assert sorted(forecast.coords['month_id'].values) == [origin + step for step in STEPS]
         if variant.startswith('dist_'):
-            assert forecast.sizes['draws'] == make_config(variant)['pred_samples']
+            assert forecast.sizes['draws'] == make_config(variant)['n_posterior_samples']
 
 
 @pytest.mark.parametrize('variant', ['point_single', 'dist_single'])
@@ -231,7 +231,7 @@ def test_hurdle_regression_is_never_skipped_where_draws_are_kept(hurdle_strategy
     probabilities just around the half-draw ties, where a filter that
     rounds differently from the combination would drop or add a draw."""
     model = fit_model('dist_hurdle', da, hurdle_strategy=hurdle_strategy)
-    n_units, n_draws = da.sizes['country_id'], model._pred_samples
+    n_units, n_draws = da.sizes['country_id'], model._n_posterior_samples
     ties = (np.arange(n_draws) + 0.5) / n_draws
     around_ties = np.concatenate([np.nextafter(ties, 0), ties, np.nextafter(ties, 1)])
     random = np.random.default_rng(0).uniform(size=n_units - len(around_ties) - 2)
@@ -559,8 +559,8 @@ def test_estimator_random_state_is_pinned_to_rng_seed(variant, da):
     overrides = {}
     if variant == 'point_hurdle':
         overrides = {
-            'model_clf': 'RandomForestClassifier',
-            'model_reg': 'RandomForestRegressor',
+            'model_clf': 'SkRandomForestClassifier',
+            'model_reg': 'SkRandomForestRegressor',
             'parameters': {'clf': {'n_estimators': 2}, 'reg': {'n_estimators': 2}},
         }
     model = fit_model(variant, da, **overrides)

@@ -23,7 +23,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
     estimator catalog and the per-step prediction differ.
 
     Args:
-        config (dict): Merged model config, including ``pred_samples``.
+        config (dict): Merged model config, including ``n_posterior_samples``.
         parameters (dict): Estimator keyword arguments, resolved by the
             manager.
 
@@ -38,7 +38,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
 
     def __init__(self, config: dict, parameters: dict):
         super().__init__(config, parameters)
-        self._pred_samples = config['pred_samples']
+        self._n_posterior_samples = config['n_posterior_samples']
         self._model_reg = config['model_reg']
         self._draw_order = config['draw_order']
 
@@ -140,7 +140,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
                 (unit, feature).
 
         Returns:
-            xr.DataArray: ``pred_samples`` draws per unit, named
+            xr.DataArray: ``n_posterior_samples`` draws per unit, named
             ``pred_<target>``, with dims (month, unit, draws).
 
         Raises:
@@ -152,13 +152,13 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         model = self._models_by_target[target][step]
 
         preds_raw = np.asarray(
-            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](model, X.values, self._pred_samples)
+            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](model, X.values, self._n_posterior_samples)
         )
-        if preds_raw.shape != (len(X), self._pred_samples):
+        if preds_raw.shape != (len(X), self._n_posterior_samples):
             raise ValueError(
                 f'Distributional regressor for step {step} returned '
                 f'draws with shape {preds_raw.shape}; expected '
-                f'{(len(X), self._pred_samples)}. Check the wrapper.'
+                f'{(len(X), self._n_posterior_samples)}. Check the wrapper.'
             )
         preds_raw = self._inverse_target_transform(preds_raw)
         preds_raw = self._enforce_count_format(preds_raw, target=target, step=step)
@@ -170,7 +170,7 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
             coords={
                 self._time: [output_month],
                 self._level: X[self._level].values,
-                'draws': np.arange(self._pred_samples),
+                'draws': np.arange(self._n_posterior_samples),
             },
             name=f'pred_{target}',
         )

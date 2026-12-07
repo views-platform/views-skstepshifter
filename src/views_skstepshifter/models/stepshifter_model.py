@@ -149,15 +149,15 @@ class SkStepshifterModel(BaseEstimator):
         """
 
         match func_name:
-            case 'XGBRegressor':
+            case 'SkXGBRegressor':
                 from xgboost import XGBRegressor
 
                 return XGBRegressor
-            case 'LGBMRegressor':
+            case 'SkLGBMRegressor':
                 from lightgbm.sklearn import LGBMRegressor
 
                 return LGBMRegressor
-            case 'RandomForestRegressor':
+            case 'SkRandomForestRegressor':
                 from sklearn.ensemble import RandomForestRegressor
 
                 return RandomForestRegressor

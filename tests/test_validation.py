@@ -91,7 +91,7 @@ _SHARED_KEYS = {
     'target_transform',
     'train_months',
 }
-_DRAW_KEYS = {'pred_samples', 'draw_order'}
+_DRAW_KEYS = {'n_posterior_samples', 'draw_order'}
 _STAGE_KEYS = {'model_clf', 'model_reg'}
 REQUIRED_KEYS = {
     'point_single': _SHARED_KEYS,
@@ -117,7 +117,7 @@ def test_required_keys_have_no_default(variant, key):
     'variant, field, bad_value',
     [
         ('point_single', 'rng_seed', -1),
-        ('dist_single', 'pred_samples', 0),
+        ('dist_single', 'n_posterior_samples', 0),
         ('point_single', 'regression_targets', []),
         ('point_single', 'target_transform', 'asinh'),
         ('dist_single', 'draw_order', 'descending'),
@@ -131,13 +131,13 @@ def test_values_outside_the_contract_are_rejected(variant, field, bad_value):
         validate_config({**VALID[variant], field: bad_value})
 
 
-@pytest.mark.parametrize('field', ['rng_seed', 'pred_samples', 'train_months'])
+@pytest.mark.parametrize('field', ['rng_seed', 'n_posterior_samples', 'train_months'])
 def test_bools_masquerading_as_numbers_are_rejected(field):
     """RED: pydantic's lax mode would coerce True to 1 silently — the
     mode="before" guards must catch the raw bool first."""
     variant = {
         'rng_seed': 'point_single',
-        'pred_samples': 'dist_single',
+        'n_posterior_samples': 'dist_single',
         'train_months': 'point_single',
     }[field]
     with pytest.raises(ConfigContractError) as error:

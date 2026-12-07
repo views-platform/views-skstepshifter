@@ -447,7 +447,7 @@ def test_real_scaffold_manager_smoke(scaffold):
         assert type(model) is SkDistributionalHurdleModel
         assert model._steps == [1, 3]
         assert model._rng_seed == 42
-        assert model._pred_samples == 5
+        assert model._n_posterior_samples == 5
         assert model._clf_params == {} and model._reg_params == {}
     finally:
         ModelPathManager._root = previous_root

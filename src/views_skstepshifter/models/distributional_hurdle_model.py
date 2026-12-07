@@ -30,7 +30,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
 
     Args:
         config (dict): Merged model config, including ``hurdle_strategy`` and
-            ``pred_samples``.
+            ``n_posterior_samples``.
         parameters (dict): Stage keyword arguments, resolved by the manager,
             in the shape ``{"clf": {...}, "reg": {...}}``.
 
@@ -87,23 +87,23 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             )
         # The hurdle combination keeps round(p * n_draws) regression draws per unit, so only units
         # where that count is above 0 need the regressor; np.rint rounds halves to even like round.
-        needs_regression = np.rint(preds_clf * self._pred_samples) > 0
+        needs_regression = np.rint(preds_clf * self._n_posterior_samples) > 0
         n_needed = int(needs_regression.sum())
         if n_needed == 0:
             raise ValueError("Classifier exclusively returns near-zero probabilities, something is almost certainly wrong...)")
 
         # Units without any kept draw get placeholder draws with zeroes
-        preds_reg = np.zeros((len(X), self._pred_samples))
+        preds_reg = np.zeros((len(X), self._n_posterior_samples))
         preds_reg_nonzero = np.asarray(
             DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](
-                reg, X.values[needs_regression], self._pred_samples
+                reg, X.values[needs_regression], self._n_posterior_samples
             )
         )
-        if preds_reg_nonzero.shape != (n_needed, self._pred_samples):
+        if preds_reg_nonzero.shape != (n_needed, self._n_posterior_samples):
             raise ValueError(
                 f'Distributional regressor for step {step} returned '
                 f'draws with shape {preds_reg_nonzero.shape}; expected '
-                f'{(n_needed, self._pred_samples)}.'
+                f'{(n_needed, self._n_posterior_samples)}.'
             )
         preds_reg_nonzero = self._inverse_target_transform(preds_reg_nonzero)
         preds_reg_nonzero = self._enforce_count_format(preds_reg_nonzero, target=target, step=step)
@@ -127,7 +127,7 @@ class SkDistributionalHurdleModel(SkStepshifterHurdleModel, SkDistributionalStep
             coords={
                 self._time: [output_month],
                 self._level: X[self._level].values,
-                'draws': np.arange(self._pred_samples),
+                'draws': np.arange(self._n_posterior_samples),
             },
             name=f'pred_{target}',
         )

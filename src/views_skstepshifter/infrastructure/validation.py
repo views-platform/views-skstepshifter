@@ -28,9 +28,9 @@ from pydantic import (
 logger = logging.getLogger(__name__)
 
 PointRegressorName = Literal[
-    'XGBRegressor',
-    'LGBMRegressor',
-    'RandomForestRegressor',
+    'SkXGBRegressor',
+    'SkLGBMRegressor',
+    'SkRandomForestRegressor',
     'DummyRegressor',
     'TabICLRegressor',
     'TabPFNRegressor',
@@ -44,9 +44,9 @@ DistributionalRegressorName = Literal[
     'TabPFNQuantileRegressor',
 ]
 ClassifierName = Literal[
-    'XGBClassifier',
-    'RandomForestClassifier',
-    'LGBMClassifier',
+    'SkXGBClassifier',
+    'SkRandomForestClassifier',
+    'SkLGBMClassifier',
     'DummyClassifier',
     'TabICLClassifier',
     'TabPFNClassifier',
@@ -164,18 +164,18 @@ class DistributionalRegressorConfig(_StepshifterConfigBase):
     ``algorithm`` names the distributional regressor.
 
     Methods:
-        _pred_samples_not_bool: Reject a bool ``pred_samples``.
+        _n_posterior_samples_not_bool: Reject a bool ``n_posterior_samples``.
     """
 
     algorithm: DistributionalRegressorName
-    pred_samples: int = Field(ge=1)
+    n_posterior_samples: int = Field(ge=1)
     draw_order: Literal['sorted', 'randomized']
 
-    @field_validator('pred_samples', mode='before')
+    @field_validator('n_posterior_samples', mode='before')
     @classmethod
-    def _pred_samples_not_bool(cls, value: int) -> int:
-        """Reject a bool ``pred_samples``."""
-        return _reject_bool(value, 'pred_samples')
+    def _n_posterior_samples_not_bool(cls, value: int) -> int:
+        """Reject a bool ``n_posterior_samples``."""
+        return _reject_bool(value, 'n_posterior_samples')
 
 
 class PointHurdleConfig(_StepshifterConfigBase):

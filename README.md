@@ -57,7 +57,7 @@ SK-Stepshifter provides **individual candidate models** for the VIEWS ensembles.
 SK-Stepshifter models are structured around two independent choices — **with or without a hurdle**, and **with or without uncertainty**:
 
 - **Hurdle models** split the forecast into two stages: a classifier estimates the probability that the target is above zero, and a regressor estimates the level given that it is. This suits the zero-inflated count targets in conflict forecasting.
-- **Distributional models** emit `pred_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only uses natively distributional models, which estimate row-wise distributions tailored to each individual prediction.
+- **Distributional models** emit `n_posterior_samples` draws per unit-month instead of a point value, representing a predictive distribution. The package only uses natively distributional models, which estimate row-wise distributions tailored to each individual prediction.
 
 For details on how to configure a model and which options are available, see the [Usage](#usage) section below.
 
@@ -65,9 +65,9 @@ For details on how to configure a model and which options are available, see the
 
 The underlying estimators in this package are interchangeable, depending on the task, with the following currently supported:
 
-- **Point regression algorithms:** `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`
+- **Point regression algorithms:** `SkXGBRegressor`, `SkLGBMRegressor`, `SkRandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`
 - **Distributional regression algorithms:** `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor` (requires R with the `drf` package), `TabICLQuantileRegressor` (TabICL's regressor, sampled through its quantile output), `TabPFNQuantileRegressor` (TabPFN's regressor, sampled the same way)
-- **Classifiers (only used in hurdle models):** `XGBClassifier`, `LGBMClassifier`, `RandomForestClassifier`, `TabICLClassifier`, `TabPFNClassifier`
+- **Classifiers (only used in hurdle models):** `SkXGBClassifier`, `SkLGBMClassifier`, `SkRandomForestClassifier`, `TabICLClassifier`, `TabPFNClassifier`
 
 For a brief overview of each estimator, links to the respective API docs, and references, see the [estimator overview](docs/estimators.md).
 
@@ -108,16 +108,16 @@ SK-Stepshifter is configured through the standard views-models config scripts. T
 | `algorithm` | Selects the model variant — see the tables below. This determines the model class. | string; one of the algorithm keys listed below |
 | `regression_targets` | The target column(s) to forecast, e.g. `["lr_ged_sb"]`. | list[str]; column names in the selected data |
 | `prediction_format` | output type | string; the package only supports `"prediction_frame"` |
-| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm variants below). | strings; `model_clf` ∈ `XGBClassifier`/ `LGBMClassifier`/ `RandomForestClassifier`/ `TabICLClassifier`/ `TabPFNClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
+| `model_clf`, `model_reg` | Hurdle variants only: The classifier and regressor stage algorithms (from the single-stage algorithm variants below). | strings; `model_clf` ∈ `SkXGBClassifier`/ `SkLGBMClassifier`/ `SkRandomForestClassifier`/ `TabICLClassifier`/ `TabPFNClassifier`/ (`DummyClassifier`); `model_reg` - same as `algorithm` in a non-hurdle model |
 
 Which `algorithm` values route where:
 
 | `algorithm` | Variant | Also requires |
 |---|---|---|
-| `XGBRegressor`, `LGBMRegressor`, `RandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`, (`DummyRegressor`) | point, single-stage | — |
-| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, `TabPFNQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `pred_samples` |
+| `SkXGBRegressor`, `SkLGBMRegressor`, `SkRandomForestRegressor`, `TabICLRegressor`, `TabPFNRegressor`, (`DummyRegressor`) | point, single-stage | — |
+| `NGBoostRegressor`, `RandomForestQuantileRegressor`, `DistributionalRandomForestRegressor`, `TabICLQuantileRegressor`, `TabPFNQuantileRegressor`, (`DummyDistributionalRegressor`) | distributional, single-stage | `n_posterior_samples` |
 | `SkStepshifterHurdleModel` | point hurdle | `model_clf`, `model_reg` |
-| `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_strategy`, `pred_samples` |
+| `SkDistributionalHurdleModel` | distributional hurdle | `model_clf`, `model_reg`, `hurdle_strategy`, `n_posterior_samples` |
 
 **In `config_hyperparameters.py`:**
 
@@ -126,7 +126,7 @@ Which `algorithm` values route where:
 | `rng_seed` | Shared random seed across all random components. | integer ≥ 0 |
 | `parameters` | Estimator settings passed along as kwargs. | dict — flat estimator kwargs (single stage), or nested dict of shape `{"clf": {...}, "reg": {...}}` (hurdles) |
 | `hurdle_strategy` | How the "hurdle" combination for distributional predictions is performed. | `"shares"` (`round(p · n_draws)` non-zero regression draws are randomly chosen for the final prediction, with the remainder filled with zeroes) or `"quantiles"` (the same number of draws, taken at evenly spaced quantile levels of the sorted regression draws instead of at random); distributional hurdle only |
-| `pred_samples` | Number of draws from the predictive distribution included per prediction. For hurdle models, this is also the number of non-zero draws from the regressor from which the subset included in the final prediction is drawn. | integer ≥ 1; distributional variants only |
+| `n_posterior_samples` | Number of draws from the predictive distribution included per prediction. For hurdle models, this is also the number of non-zero draws from the regressor from which the subset included in the final prediction is drawn. | integer ≥ 1; distributional variants only |
 | `draw_order` | Output consistency toggle across distributional algorithms - sorted vs. randomized draws. | str - `"sorted"` (each cell's draws ascending, zeros first) or `"randomized"` (shuffled per cell); distributional variants only |
 | `target_transform` | Transform applied to the training labels, inverted on every prediction before the output check. Labels only; features stay raw. | str - `"identity"` or `"log1p"` |
 | `train_months` | How many of the last training months provide labels, the same months for every step. May break at very low values due to a minimum training data gate (1,000 rows; 100 positives) in the data selection logic. | `"all"`, or an integer ≥ 1 |
@@ -142,7 +142,7 @@ Configs are validated before anything runs — unknown estimator names, mismatch
 # config_meta.py
 meta_config = {
     'name': 'my_point_model',
-    'algorithm': 'XGBRegressor',  # any point catalog name
+    'algorithm': 'SkXGBRegressor',  # any point catalog name
     'regression_targets': ['lr_ged_sb'],
     'queryset': '...',
     'level': 'cm',
@@ -171,7 +171,7 @@ hyperparameters = {
 meta_config = {
     'name': 'my_dist_hurdle_model',
     'algorithm': 'SkDistributionalHurdleModel',
-    'model_clf': 'RandomForestClassifier',
+    'model_clf': 'SkRandomForestClassifier',
     'model_reg': 'NGBoostRegressor',
     'regression_targets': ['lr_ged_sb'],
     'queryset': '...',
@@ -191,7 +191,7 @@ hyperparameters = {
         'reg': {'n_estimators': 200, 'learning_rate': 0.01},
     },
     'hurdle_strategy': 'shares',
-    'pred_samples': 1000,
+    'n_posterior_samples': 1000,
     'target_transform': 'identity',
     'train_months': 'all',
     'extended_conflict_features': True,
@@ -228,7 +228,7 @@ The package's own test suite runs with `pytest tests/` (the R-based backend test
 
 Models internally rely on xarray DataArrays for data selection to ensure better auditability.
 
-**Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, pred_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
+**Distributional.** Adapters around the base algorithms that give every distributional regressor a consistent prediction API — each returns `(n_rows, n_posterior_samples)` draws regardless of how the underlying library is shaped. Also contains scikit-learn compatible wrappers enabling customizations, such as the use of non-compatible algorithm implementations and exposing additional parameters.
 
 **Infrastructure.** Contains config validation plus utility functions such as the conversions between views-frames and pandas/xarray formats, the dummy algorithms, and the extended conflict feature generation.
 

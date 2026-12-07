@@ -59,15 +59,15 @@ class SkStepshifterHurdleModel(SkStepshifterModel):
         """
 
         match func_name:
-            case 'XGBClassifier':
+            case 'SkXGBClassifier':
                 from xgboost import XGBClassifier
 
                 return XGBClassifier
-            case 'RandomForestClassifier':
+            case 'SkRandomForestClassifier':
                 from sklearn.ensemble import RandomForestClassifier
 
                 return RandomForestClassifier
-            case 'LGBMClassifier':
+            case 'SkLGBMClassifier':
                 from lightgbm.sklearn import LGBMClassifier
 
                 return LGBMClassifier

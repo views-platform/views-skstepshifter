@@ -128,14 +128,14 @@ def make_config(variant: str, **overrides: Any) -> dict:
         'train_months': 'all',
         'extended_conflict_features': False,
         'algorithm': {
-            'point_single': 'RandomForestRegressor',
+            'point_single': 'SkRandomForestRegressor',
             'point_hurdle': 'SkStepshifterHurdleModel',
             'dist_single': 'DummyDistributionalRegressor',
             'dist_hurdle': 'SkDistributionalHurdleModel',
         }[variant],
     }
     if variant == 'point_single':
-        config.update(model_reg='RandomForestRegressor', parameters={'n_estimators': 5})
+        config.update(model_reg='SkRandomForestRegressor', parameters={'n_estimators': 5})
     elif variant == 'point_hurdle':
         config.update(
             model_clf='DummyClassifier',
@@ -146,7 +146,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
         config.update(
             model_reg='DummyDistributionalRegressor',
             parameters={},
-            pred_samples=5,
+            n_posterior_samples=5,
             draw_order='sorted',
         )
     elif variant == 'dist_hurdle':
@@ -154,7 +154,7 @@ def make_config(variant: str, **overrides: Any) -> dict:
             model_clf='DummyClassifier',
             model_reg='DummyDistributionalRegressor',
             parameters={'clf': {}, 'reg': {}},
-            pred_samples=5,
+            n_posterior_samples=5,
             hurdle_strategy='shares',
             draw_order='sorted',
         )
@@ -334,7 +334,7 @@ def scaffold(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (configs / 'config_hyperparameters.py').write_text(
         'def get_hp_config():\n'
         '    return {"parameters": {"clf": {}, "reg": {}}, "rng_seed": 42,\n'
-        '        "pred_samples": 5, "hurdle_strategy": "shares",\n'
+        '        "n_posterior_samples": 5, "hurdle_strategy": "shares",\n'
         '        "target_transform": "identity", "draw_order": "sorted",\n'
         '        "train_months": "all", "extended_conflict_features": False,\n'
         '        "model_clf": "DummyClassifier",\n'
