@@ -35,6 +35,15 @@ SK-Stepshifter provides modelling for **stepwise forecasting** of regression pro
 
 Forecasts come in two kinds. **Point predictions** return a single expected value per location and month. **Distributional predictions** return a sample drawn from a predictive distribution, estimated using natively distributional models, representing a forecast with built-in uncertainty.
 
+### References
+
+views-skstepshifter builds partially on [views-stepshifter](https://github.com/views-platform/views-stepshifter). 
+
+The modelling approach builds on:
+
+Mittermaier, D., Bohne, T., Hofer, M. & Racek, D. (2025). Forests of UncertainT(r)ees: Using Tree-based Ensembles to Estimate Probability Distributions of Future Conflict. https://arxiv.org/abs/2512.06210.
+
+
 ---
 
 ## 🌍 Role in the VIEWS Pipeline
