@@ -19,6 +19,7 @@ from views_skstepshifter.infrastructure.dummies import dummy_predict
 
 if TYPE_CHECKING:
     # Type-only imports for the DISTRIBUTIONAL_PREDICTION_WRAPPERS annotations.
+    from epicl import EpICLRegressor
     from quantile_forest import RandomForestQuantileRegressor
     from tabicl import TabICLRegressor
     from tabpfn import TabPFNRegressor
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from views_skstepshifter.distributional.drf import (
         DistributionalRandomForestRegressor,
     )
+    from views_skstepshifter.distributional.kumo_tabular import KumoTabularRegressor
     from views_skstepshifter.distributional.ngboost import NGBRegressorWrapper
 
 
@@ -100,6 +102,29 @@ def tabpfn_predict(model: TabPFNRegressor, X, sample_size: int) -> np.ndarray:
     return y_hat
 
 
+def epicl_predict(model: EpICLRegressor, X, sample_size: int) -> np.ndarray:
+    """Return EpICL regressor predictions in the standard draw format.
+
+    The draws are the quantiles, at evenly spaced levels, of each row's
+    marginal predictive distribution. Serves ``KumoEpiRegressor`` too,
+    whose marginals are Kumo-Tabular's.
+    """
+    alphas = quantile_midpoints(sample_size)
+    y_hat = model.predict_quantiles(X, alphas=alphas)
+    return y_hat
+
+
+def kumo_tabular_predict(model: KumoTabularRegressor, X, sample_size: int) -> np.ndarray:
+    """Return Kumo-Tabular regressor predictions in the standard draw format.
+
+    The draws are Kumo-Tabular's predicted quantiles, interpolated to
+    evenly spaced levels.
+    """
+    quantiles = quantile_midpoints(sample_size)
+    y_hat = model.predict_quantiles(X, quantiles=quantiles)
+    return y_hat
+
+
 # Keyed by the config's regressor names, which must match the models' resolvers.
 DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'NGBoostRegressor': ngb_predict,
@@ -108,4 +133,7 @@ DISTRIBUTIONAL_PREDICTION_WRAPPERS = {
     'DummyDistributionalRegressor': dummy_predict,
     'TabICLQuantileRegressor': tabicl_predict,
     'TabPFNQuantileRegressor': tabpfn_predict,
+    'EpICLQuantileRegressor': epicl_predict,
+    'KumoEpiQuantileRegressor': epicl_predict,
+    'KumoTabularQuantileRegressor': kumo_tabular_predict,
 }

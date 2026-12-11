@@ -115,6 +115,20 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
                 from tabpfn import TabPFNRegressor
 
                 return TabPFNRegressor
+            case 'EpICLQuantileRegressor':
+                from epicl import EpICLRegressor
+
+                return EpICLRegressor
+            case 'KumoEpiQuantileRegressor':
+                from epicl import KumoEpiRegressor
+
+                return KumoEpiRegressor
+            case 'KumoTabularQuantileRegressor':
+                from views_skstepshifter.distributional.kumo_tabular import (
+                    KumoTabularRegressor,
+                )
+
+                return KumoTabularRegressor
             case _:
                 raise ValueError(
                     f'Model {func_name} is not a valid forecasting model or is not supported now. '
@@ -152,7 +166,9 @@ class SkDistributionalStepshifterModel(SkStepshifterModel):
         model = self._models_by_target[target][step]
 
         preds_raw = np.asarray(
-            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](model, X.values, self._n_posterior_samples)
+            DISTRIBUTIONAL_PREDICTION_WRAPPERS[self._model_reg](
+                model, X.values, self._n_posterior_samples
+            )
         )
         if preds_raw.shape != (len(X), self._n_posterior_samples):
             raise ValueError(

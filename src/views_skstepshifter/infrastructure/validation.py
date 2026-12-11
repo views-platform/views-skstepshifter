@@ -42,6 +42,9 @@ DistributionalRegressorName = Literal[
     'DummyDistributionalRegressor',
     'TabICLQuantileRegressor',
     'TabPFNQuantileRegressor',
+    'EpICLQuantileRegressor',
+    'KumoEpiQuantileRegressor',
+    'KumoTabularQuantileRegressor',
 ]
 ClassifierName = Literal[
     'SkXGBClassifier',

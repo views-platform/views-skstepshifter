@@ -124,12 +124,28 @@ class RecordingPerLevelQuantileModel(RecordingQuantileModel):
         return list(draws.T)
 
 
+class RecordingEpICLModel(RecordingQuantileModel):
+    """Stand-in for the EpICL regressors, which return quantiles from ``predict_quantiles(X, alphas)``."""
+
+    def predict_quantiles(self, X, alphas=None):
+        return self.predict(X, alphas=alphas)
+
+
+class RecordingKumoTabularModel(RecordingQuantileModel):
+    """Stand-in for the Kumo-Tabular wrapper, which returns quantiles from ``predict_quantiles(X, quantiles)``."""
+
+    def predict_quantiles(self, X, quantiles=None):
+        return self.predict(X, quantiles=quantiles)
+
+
 QUANTILE_WRAPPERS = [
     ('qrf_predict', RecordingQuantileModel),
     ('ngb_predict', RecordingNGBModel),
     ('drf_predict', RecordingDRFModel),
     ('tabicl_predict', RecordingQuantileModel),
     ('tabpfn_predict', RecordingPerLevelQuantileModel),
+    ('epicl_predict', RecordingEpICLModel),
+    ('kumo_tabular_predict', RecordingKumoTabularModel),
 ]
 
 
@@ -295,7 +311,9 @@ def test_drf_fits_with_the_same_seed_are_identical_above_5000_rows():
         ([9, 1, 10], [0, 0.5, 0.5], [0.0], [1]),
     ],
 )
-def test_weighted_quantile_is_the_weighted_distributions_quantile_function(values, weights, levels, expected):
+def test_weighted_quantile_is_the_weighted_distributions_quantile_function(
+    values, weights, levels, expected
+):
     """BEIGE (opt-in, `-m drf`): the weighted quantile is the smallest value
     whose cumulative weight reaches the level — equal weights match numpy's
     ``inverted_cdf``, a zero-weight value never appears or shifts the
@@ -321,3 +339,98 @@ def test_drf_refuses_fewer_than_30_trees():
     X, y = panel_xy()
     with pytest.raises(ValueError, match='at least 30'):
         DistributionalRandomForestRegressor(num_trees=29, random_state=42).fit(X, y)
+
+
+class FakeKumoNetwork:
+    """Stand-in for the shared Kumo-Tabular network: records its fit and
+    predicts each row's quantile at level ``q`` as ``row_offset + q``."""
+
+    def fit(self, x, y, num_estimators=None, estimator_batch_size=None, generator=None):
+        self.fitted = {
+            'x': x,
+            'y': y,
+            'num_estimators': num_estimators,
+            'seed': generator.initial_seed(),
+        }
+
+    def predict(self, x):
+        import torch
+        from views_skstepshifter.distributional.kumo_tabular import KUMO_LEVELS
+
+        offsets = x[:, :1].double()
+        numerical = offsets + torch.as_tensor(KUMO_LEVELS)[None, :]
+        return type('Prediction', (), {'numerical': numerical})()
+
+    def clear(self):
+        self.cleared = True
+
+
+@pytest.fixture
+def fake_kumo(monkeypatch):
+    from views_skstepshifter.distributional import kumo_tabular
+
+    network = FakeKumoNetwork()
+    monkeypatch.setattr(kumo_tabular, '_network', lambda size, device: network)
+    return network
+
+
+def test_kumo_tabular_conditions_on_the_training_rows_with_its_seed(fake_kumo):
+    """GREEN: each prediction conditions the shared network on the stored
+    training rows, with the estimator's ensemble size and a generator
+    seeded by its ``random_state``, and clears the network afterwards."""
+    from views_skstepshifter.distributional.kumo_tabular import KumoTabularRegressor
+
+    X, y = panel_xy()
+    model = KumoTabularRegressor(n_estimators=3, random_state=11).fit(X, y)
+    model.predict(X[:4])
+    np.testing.assert_allclose(fake_kumo.fitted['x'].numpy(), X.astype(np.float32))
+    np.testing.assert_allclose(fake_kumo.fitted['y'].numpy().ravel(), y)
+    assert fake_kumo.fitted['num_estimators'] == 3
+    assert fake_kumo.fitted['seed'] == 11
+    assert fake_kumo.cleared
+
+
+@pytest.mark.parametrize('levels', [[0.001, 0.5, 0.999], [0.0015, 0.25, 0.7505], [0.0, 1.0]])
+def test_kumo_tabular_interpolates_between_its_999_quantiles(fake_kumo, levels):
+    """BEIGE: levels on Kumo-Tabular's grid return its quantiles, levels
+    between grid points are interpolated linearly, and levels beyond 0.001
+    and 0.999 are clipped to them."""
+    from views_skstepshifter.distributional.kumo_tabular import KumoTabularRegressor
+
+    X = np.array([[0.0, 1.0], [10.0, 1.0]])
+    model = KumoTabularRegressor().fit(X, np.ones(2))
+    quantiles = model.predict_quantiles(X, quantiles=levels)
+    expected = X[:, :1] + np.clip(levels, 0.001, 0.999)[None, :]
+    np.testing.assert_allclose(quantiles, expected, atol=1e-6)
+
+
+def test_kumo_tabular_point_prediction_is_the_mean_of_its_quantiles(fake_kumo):
+    """GREEN: the point prediction is the mean of the 999 quantiles."""
+    from views_skstepshifter.distributional.kumo_tabular import KUMO_LEVELS, KumoTabularRegressor
+
+    X = np.array([[2.0, 0.0]])
+    model = KumoTabularRegressor().fit(X, np.ones(1))
+    np.testing.assert_allclose(model.predict(X), 2.0 + KUMO_LEVELS.mean(), atol=1e-6)
+
+
+def test_kumo_tabular_estimator_pickles_without_the_network(fake_kumo):
+    """RED: a fitted estimator carries its training rows and settings only;
+    the network stays shared at module level, so an artifact of many steps
+    does not hold one network copy per step."""
+    import pickle
+
+    from views_skstepshifter.distributional.kumo_tabular import KumoTabularRegressor
+
+    X, y = panel_xy()
+    model = KumoTabularRegressor(random_state=1).fit(X, y)
+    model.predict(X[:2])
+    restored = pickle.loads(pickle.dumps(model))
+    assert set(vars(restored)) == {
+        'size',
+        'n_estimators',
+        'estimator_batch_size',
+        'device',
+        'random_state',
+        'X_',
+        'y_',
+    }
